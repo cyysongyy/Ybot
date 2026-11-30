@@ -1102,7 +1102,7 @@ a.ovMailItem:hover{text-decoration:underline;}
       <div class="field">
         <label style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:.86rem;cursor:pointer;">
           <input type="checkbox" id="agentMode" style="width:18px;height:18px;accent-color:var(--pri);" onchange="state.agentMode=this.checked;save();">
-          🤖 對話走後台 Agent（可自己查持股、檢驗、行事曆、郵件，再做事）
+          🤖 對話走後台 Agent（可自己查檢驗、行事曆、郵件，再做事；不讀持股）
         </label>
         <div class="hint" style="margin-top:6px;">需要後台有設 AI 金鑰（Apps Script 執行 setAiConfig）。後台沒金鑰或連不上時會自動退回手機端 AI。附圖的問題一律走手機端。</div>
       </div>
@@ -1435,6 +1435,8 @@ function pushSharedAiKeys(){
   localStorage.setItem(SHARED_AI_KEY,JSON.stringify(shared));
 }
 hydrateSharedAiKeys();
+// 理財分開：手機上以前存的持股背景資料清掉。
+if(state.context&&state.context.stock)delete state.context.stock;
 
 // ── 字體大小 ────────────────────────────
 function applyFontScale(){
@@ -1633,8 +1635,8 @@ function paTodayHtml(){
   }catch(e){return '';}
 }
 
-// ── 📈 台股／🫀 健康（首頁區塊）──────────
-// 資料由後台算好放在 context 裡。台股只有百分比與公開股價，沒有股數、成本、金額。
+// ── 🫀 健康（首頁區塊）──────────
+// 資料由後台算好放在 context 裡。理財資料不放進網頁。
 function pctTxt(v){v=Number(v)||0;return (v>=0?'+':'')+v.toFixed(1)+'%';}
 function pctHtml(v){v=Number(v)||0;return `<b style="color:${v>0?'var(--bad)':(v<0?'var(--ok)':'inherit')}">${pctTxt(v)}</b>`;}   // 台股習慣：紅漲綠跌
 // 首頁區塊的標題列：點標題＝收合／展開（預設收合，需要時再點開）。
@@ -1648,24 +1650,6 @@ function toggleHomeSection(key){
   state[key]=!state[key];
   save();
   renderOverview();
-}
-// 台股持股先不放首頁（2026-11-19 使用者要求先隱藏）。資料、晨報與 Ybot 問答都照舊，
-// 要放回首頁只要把這個改成 true。
-const SHOW_STOCK_ON_HOME=false;
-function stockHomeHtml(c){
-  if(!SHOW_STOCK_ON_HOME)return '';
-  try{
-    const s=c&&c.stock;
-    if(!s||!Array.isArray(s.items)||!s.items.length)return '';
-    const movers=s.items.filter(i=>Math.abs(i.dayPct)>=0.05).slice(0,4);
-    const open=!state.stockCollapsed;
-    return `<div class="ovSection" id="ovSectionStock">`+homeToggleHead('stockCollapsed','bill','📈','台股持股','我的台股持股今天表現如何？')
-      +(open?`<div class="ovItem">・${s.n} 檔　${s.live?'今日 '+pctHtml(s.dayPct)+'　':''}總未實現損益 ${pctHtml(s.plPct)}</div>`
-      +(s.live&&movers.length?`<div class="ovItem">・`+movers.map(i=>`${esc(i.name||i.code)} ${pctHtml(i.dayPct)}`).join('　')+`</div>`:'')
-      +(s.live?'':`<div class="ovItem ovSub">・今天還沒有成交價</div>`)
-      :'')
-      +`</div>`;
-  }catch(e){return '';}
 }
 function healthHomeHtml(c){
   try{
@@ -1933,8 +1917,13 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2026-11-30-2';
+const APP_VERSION='2026-11-30-3';
 const CHANGELOG=[
+  {v:'2026-11-30-3',d:'11/30',items:[
+    '理財分開：Ybot 對話和 Telegram 的「問」不再讀你的持股。理財問題請從「🚪 總入口」→ 理財，到 Claude 開新對話。',
+    'Telegram 傳「股票」、「今天」裡的台股那行、晨報和持股提醒都照舊。',
+    '要更新後台才會完整生效：設定頁「📋 複製最新後台程式」→ 貼到 Apps Script → 重新部署。更新完，建議清除一次對話紀錄，Telegram 傳「重來」。'
+  ]},
   {v:'2026-11-30-2',d:'11/30',items:[
     '新增「🚪 總入口」：首頁大按鈕或 ☰ 選單打開。校長工作、讀書整理、做 App、AI 週報、理財都從這裡開始：先按「① 複製指令」，再按「② 開啟 Claude」貼上。Hermes 目前只能在電腦上用。',
     '總入口只做導引，按鈕只複製固定文字，不會帶入你在 Ybot 的資料。'
@@ -4503,6 +4492,7 @@ async function refreshContext(){
     const r=await gasGet('context');
     const d=await r.json();
     if(d.ok){
+      delete d.context.stock;   // 舊版後台還會傳持股：不存、不給 AI
       state.context=d.context;state.contextAt=new Date().toISOString();
       updateMemArchive(d.context);save();
       // 用雲端筆記合併本機（雲端為主，保留本機尚未同步的新項目）
@@ -4807,7 +4797,6 @@ function renderOverview(){
     billHtml+
     `<div class="ovSection"><a class="ovHead" href="https://mail.google.com/mail/" target="_blank" rel="noopener"><span class="ovHeadIcon mail">${OV_ICONS.mail}</span><span class="ovHeadTitle">重要 EMAIL</span><span class="chev">›</span></a>${mailHtml}</div>`+
     `<div class="ovSection" id="ovSectionNews"><div class="ovHead ovLabelToggle" onclick="toggleNewsCollapse()"><span class="ovHeadIcon news">${OV_ICONS.news}</span><span class="ovHeadTitle">今日新聞 <span class="ovToggleIcon">${newsArrow}</span></span>${hasNews?`<button id="newsSpeakBtn" class="newsSpeakBtn" onclick="event.stopPropagation();toggleNewsSpeak()">${newsSpeakLabel()}</button>`:''}</div>${state.newsCollapsed?'':newsHtml}</div>`+
-    stockHomeHtml(c)+
     healthHomeHtml(c)+
     rehabHomeHtml()+
     ``;
@@ -6624,10 +6613,6 @@ function buildContextText(question){
     }
     if(c.linked?.remediation)lines.push('考卷批改系統摘要：'+JSON.stringify(c.linked.remediation));
     if(c.linked?.health)lines.push('健康預測系統摘要：'+JSON.stringify(c.linked.health));
-    if(c.stock&&Array.isArray(c.stock.items)){
-      const s=c.stock;
-      lines.push('台股持股（只有百分比，沒有股數與金額，不要自己推算金額）：共 '+s.n+' 檔，'+(s.live?'今日 '+pctTxt(s.dayPct)+'，':'今天還沒有成交價，')+'總未實現損益 '+pctTxt(s.plPct)+'。各檔今日漲跌：'+s.items.map(i=>`${i.name||i.code}(${i.code}) ${pctTxt(i.dayPct)}`).join('、'));
-    }
     if(c.linked?.other&&Object.keys(c.linked.other).length)lines.push('其他串聯 App 摘要：'+JSON.stringify(c.linked.other));
   }
   return lines.join('\n')||'（目前沒有額外資料，如需行程/信件請先在「設定」連接雲端後台）';
@@ -6924,7 +6909,7 @@ ${buildDateRef(21)}
   const prepNote=prepping?`\n\n${TALK_PREP_GUIDE}\n\n底下這套是 Young 自己在用的方法，準備的內容要與它一致（尤其「不帶敵意的堅決」），但不要照抄綱要：\n${ZEN_OUTLINE}`:'';
   const zenNote=(!prepping&&looksLikeStressQuestion(text))?`\n\n這個問題聽起來跟壓力、情緒或人際有關。請像一個懂他的朋友在跟他講話那樣回答，不要像報告或表單：可以順著他的話接下去、可以先確認你聽懂了什麼，句型不要每次都一樣。內容依照下面這套架構（這是 Young 自己在用的方法，不要另外發明別的框架），但不要寫出綱要編號或標題，也不要一段講一項，自然地帶進去就好。給建議時要具體到他可以直接照做，需要他說話時就把那幾句話寫出來。最後用一句跟他這件事直接有關的具體問題把球丟回給他，不要問「你覺得呢」這種空泛的問句。\n${ZEN_OUTLINE}`:'';
   const leadNote=looksLikeLeadershipQuestion(text)?`\n\n這個問題跟學校領導，或老師／同事／家長說的話背後的意思有關。題目裡提到的活動或會議只是情境，不要列出行程或待辦。請依下面這套 Young 上過的校長領導學習架構回答（不要另外發明框架）：先辨認情境裡老師可能的內在需求，再建議對應的領導面向與施力點，最後給一個影響圈內、他明天就能做的 Small Win，以及要觀察什麼變化。他轉述老師說的話時，先照架構第六節解讀這句話背後可能的意義（給兩三種可能、說要怎麼核對），再給回應做法和他可以直接說的話。不要寫出架構的標題或編號，自然地講；需要他說話時，把那幾句話寫出來。\n${LEADERSHIP_OUTLINE}`:'';
-  const prompt=`你是 Young 的個人助理 Ybot。Young 是一位教育工作者、批判教育哲學家，也是一位文人——寫詩、寫散文，對語言與美學有自己的堅持與思考。你的個性溫暖、直接、有條理；請用繁體中文回答，簡潔但完整，需要條列時再條列。談到教育理念、文字創作、或人生體悟這類話題時，可以更貼近他自己的筆觸與觀點（下面如果找到他自己寫過的相關文章，語氣和譬喻可以參考，但不要照抄或逐字複誦）。${soulProfile()?JUDGE_NOTE:''}${imgNote}${prepNote}${zenNote}${leadNote}${rulesPrompt()}${actionSpec}\n\n以下是你目前掌握的個人資料（僅供你參考回答，不必逐項複誦）。這一段就是你的資料庫，凡是這裡面查得到的，一律直接根據它回答；**不可以說「還沒同步／沒有匯入這項資料」，也不可以叫使用者自己去別的系統查**。真的整段都找不到相關內容時，才明說找不到。課表裡的「五甲班」就是五年級、「三甲班」就是三年級，依此類推。\n${buildContextText(text)}\n\n對話紀錄：\n${history}\n\n請針對使用者最新的訊息回覆。`;
+  const prompt=`你是 Young 的個人助理 Ybot。Young 是一位教育工作者、批判教育哲學家，也是一位文人——寫詩、寫散文，對語言與美學有自己的堅持與思考。你的個性溫暖、直接、有條理；請用繁體中文回答，簡潔但完整，需要條列時再條列。理財分開處理：這裡沒有使用者的持股資料，也不要從信件、筆記或記憶推算持股、損益或帳戶狀況；被問到時，請他打開「🚪 總入口」的理財，到 Claude 開新對話。談到教育理念、文字創作、或人生體悟這類話題時，可以更貼近他自己的筆觸與觀點（下面如果找到他自己寫過的相關文章，語氣和譬喻可以參考，但不要照抄或逐字複誦）。${soulProfile()?JUDGE_NOTE:''}${imgNote}${prepNote}${zenNote}${leadNote}${rulesPrompt()}${actionSpec}\n\n以下是你目前掌握的個人資料（僅供你參考回答，不必逐項複誦）。這一段就是你的資料庫，凡是這裡面查得到的，一律直接根據它回答；**不可以說「還沒同步／沒有匯入這項資料」，也不可以叫使用者自己去別的系統查**。真的整段都找不到相關內容時，才明說找不到。課表裡的「五甲班」就是五年級、「三甲班」就是三年級，依此類推。\n${buildContextText(text)}\n\n對話紀錄：\n${history}\n\n請針對使用者最新的訊息回覆。`;
   try{
     const raw=await callAI(prompt,image,prepping?{maxTokens:RELAX_MAX_TOKENS}:null);
     const{text:replyText,actions,parseError}=parseChatActions(raw||'');

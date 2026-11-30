@@ -42,7 +42,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-11-28-4';
+const BACKEND_VERSION = '2026-11-30';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -531,7 +531,6 @@ function buildContext() {
     weather: getWeatherDigest(),
     standup: getStandupSettings(),
     linked: getLinkedSummaries(),
-    stock: getStockDetail(),
     pa: getPaDay()
   };
 }
@@ -1993,7 +1992,7 @@ const TG_HELP = [
   '健康提醒 off / on → 關閉／開啟 LifeSpan 提醒推播',
   '校長 → 校長助理今明記事與代課節數',
   '狀態 → 排程是否正常',
-  '問 問題 → 請 AI 回答（可查持股、檢驗、行事曆、郵件）'
+  '問 問題 → 請 AI 回答（可查檢驗、行事曆、郵件；不讀持股）'
 ].join('\n');
 
 function tgOpenItems() {
@@ -2063,7 +2062,8 @@ function tgListView() {
   }).filter(function (row) { return row[0].callback_data.length <= 64; });   // Telegram 上限 64 bytes
   return { text: L.join('\n'), keyboard: keyboard };
 }
-function tgNowText() {
+// forAi：要交給 AI 時傳 true，不放台股（理財資料不經過 AI）。
+function tgNowText(forAi) {
   const now = new Date();
   const L = ['📍 ' + tpeDateTimeStr(now) + ' 現況'];
   const todayStr = tpeFormat(now, 'yyyy-MM-dd');
@@ -2089,7 +2089,7 @@ function tgNowText() {
   L.push('', '其他未完成：' + (items.length - red.length - orange.length) + ' 項（傳「待辦」看清單）');
   const pa = paDayLines();
   if (pa.length) { L.push('', '🏫 校長助理：'); pa.forEach(function (t) { L.push('　' + t); }); }
-  const st = getStockDetail();
+  const st = forAi ? null : getStockDetail();
   if (st) L.push('', stockOneLine(st));
   const hl = healthLatest();
   if (hl) L.push('', healthOneLine(hl));
@@ -2124,7 +2124,6 @@ function tgAskAi(question) {
     '【未完成待辦與提醒】\n' + (items.join('\n') || '（無）') + '\n\n' +
     '【未來 14 天行事曆】\n' + (events.join('\n') || '（無）') + '\n\n' +
     '【校長助理今明記事】\n' + (paDayLines().join('\n') || '（無）') + '\n\n' +
-    '【台股持股（只有百分比）】\n' + (function () { const s = getStockDetail(); return s ? stockReportText(s) : '（無）'; })() + '\n\n' +
     '【健康】\n' + (function () { const h = healthLatest(); return h ? healthOneLine(h) : '（無）'; })() + '\n\n' +
     '【問題】' + question;
   const ans = callAI(prompt);
@@ -2595,6 +2594,13 @@ function healthCheck() { return guard('healthCheck', healthCheckImpl); }
 function telegramPoll() { return guard('telegramPoll', telegramPollImpl); }
 function autoWatch() { return guard('autoWatch', autoWatchImpl); }
 
+// Ybot 寄給自己的通知信（晨報裡有持股摘要），AI 的信件工具不讀。
+// 主旨有 Ybot、而且是自己寄的才算；查不到自己的信箱時，只看主旨。
+function isYbotOwnMail(thread) {
+  if (!/ybot/i.test(thread.getFirstMessageSubject() || '')) return false;
+  const me = getOwnerEmail().toLowerCase();
+  return !me || thread.getMessages().some(m => String(m.getFrom() || '').toLowerCase().indexOf(me) >= 0);
+}
 function getOwnerEmail() {
   try { return Session.getEffectiveUser().getEmail() || ''; } catch (e) { return ''; }
 }
@@ -2684,9 +2690,9 @@ const HEALTH_METRIC_NAMES = {
 const AGENT_TOOLS = [
   {
     name: 'get_today_overview',
-    description: '取得今明行程、到期待辦、校長助理記事、台股一行摘要、健康一行摘要。使用者問「今天」「現在狀況」「有什麼要做」時先用這個。',
+    description: '取得今明行程、到期待辦、校長助理記事、健康一行摘要（不含持股）。使用者問「今天」「現在狀況」「有什麼要做」時先用這個。',
     parameters: { type: 'object', properties: {} },
-    run: function () { return { overview: tgNowText() }; }
+    run: function () { return { overview: tgNowText(true) }; }
   },
   {
     name: 'list_notes',
@@ -2872,7 +2878,7 @@ const AGENT_TOOLS = [
     },
     run: function (a) {
       const lim = Math.min(Math.max(Number(a.limit) || 8, 1), 15);
-      const threads = GmailApp.search(String(a.query || ''), 0, lim);
+      const threads = GmailApp.search(String(a.query || ''), 0, lim).filter(t => !isYbotOwnMail(t));
       return {
         count: threads.length,
         threads: threads.map(t => {
@@ -2893,6 +2899,7 @@ const AGENT_TOOLS = [
     run: function (a) {
       const t = GmailApp.getThreadById(String(a.threadId || ''));
       if (!t) return { error: '找不到這封信' };
+      if (isYbotOwnMail(t)) return { error: '這是 Ybot 自己寄的通知信，AI 不讀。請直接到信箱看。' };
       const msgs = t.getMessages(); const last = msgs[msgs.length - 1];
       return {
         subject: t.getFirstMessageSubject(), from: last.getFrom(), to: last.getTo(), date: tpeFormat(last.getDate(), 'yyyy/M/d HH:mm'),
@@ -2902,45 +2909,8 @@ const AGENT_TOOLS = [
     }
   },
   {
-    name: 'get_stock_holdings',
-    description: '取得台股全部持股明細：每檔的股數、平均成本、現價、今日漲跌%、未實現損益金額與%，以及總成本、總市值、總損益。問「哪一支賺最多」「總共賺多少」「某支現在如何」都用這個。',
-    parameters: { type: 'object', properties: {} },
-    run: function () {
-      const hs = getStockHoldings();
-      if (!hs.length) return { error: '讀不到持股。請先在 Apps Script 執行 setStockSheet 或 setStockConfig。' };
-      const quotes = getStockQuotes(hs.map(h => String(h.code).trim()));
-      const merged = {};
-      hs.forEach(h => {
-        const code = String(h.code).trim(), q = stockToNum(h.qty), c = stockToNum(h.cost);
-        if (!(q > 0) || !(c > 0)) return;
-        if (!merged[code]) merged[code] = { code: code, qty: 0, cost: 0 };
-        merged[code].qty += q; merged[code].cost += q * c;
-      });
-      let tCost = 0, tValue = 0, tPrev = 0;
-      const items = Object.keys(merged).map(code => {
-        const m = merged[code], x = quotes[code];
-        const avg = m.cost / m.qty;
-        if (!x) return { code: code, qty: m.qty, avgCost: round2(avg), note: '查不到報價' };
-        const value = m.qty * x.price, pl = value - m.cost;
-        tCost += m.cost; tValue += value; tPrev += m.qty * x.prev;
-        return {
-          code: code, name: x.name, qty: m.qty, avgCost: round2(avg), price: x.price,
-          dayPct: round2(x.prev > 0 ? (x.price - x.prev) / x.prev * 100 : 0),
-          value: Math.round(value), plAmount: Math.round(pl), plPct: round2(m.cost > 0 ? pl / m.cost * 100 : 0)
-        };
-      }).sort((a, b) => (b.plAmount || 0) - (a.plAmount || 0));
-      return {
-        asOf: tpeDateTimeStr(new Date()), count: items.length,
-        totalCost: Math.round(tCost), totalValue: Math.round(tValue), totalPlAmount: Math.round(tValue - tCost),
-        totalPlPct: round2(tCost > 0 ? (tValue - tCost) / tCost * 100 : 0),
-        dayPct: round2(tPrev > 0 ? (tValue - tPrev) / tPrev * 100 : 0),
-        items: items
-      };
-    }
-  },
-  {
     name: 'get_stock_quote',
-    description: '查任一檔台股（不一定有持股）的即時報價：代號、名稱、現價、昨收、今日漲跌%。',
+    description: '查任一檔台股的公開即時報價：代號、名稱、現價、昨收、今日漲跌%。不會讀使用者的持股。',
     parameters: { type: 'object', properties: { code: { type: 'string', description: '股票代號，例如 2330' } }, required: ['code'] },
     run: function (a) {
       const code = String(a.code || '').trim();
@@ -3255,7 +3225,8 @@ function agentSystemPrompt(channel) {
     '現在是台北時間 ' + tpeFormat(now, 'yyyy/M/d (E) HH:mm') + '。所有時間都用台北時間。',
     '',
     '你有一組工具。回答之前先想：需要哪些資料？能用工具查到的就去查，不要猜、不要編。',
-    '可以連續用好幾個工具（先查持股再查單檔、先查行事曆再加行程）。資料查不到就老實說查不到，並說要去哪裡設定。',
+    '可以連續用好幾個工具（先查行事曆再加行程）。資料查不到就老實說查不到，並說要去哪裡設定。',
+    '理財分開處理：你讀不到使用者的持股，也不要從信件、筆記或記憶推算持股、損益或帳戶狀況。被問到這些時，請他打開 Ybot「🚪 總入口」的理財，到 Claude 開新對話；在 Telegram 直接傳「股票」兩個字可以看持股摘要。',
     '使用者要你做事（加待辦、排行程、改時間、標完成、記住某件事），就直接做，做完簡短回報做了什麼。',
     '要改或完成某一筆時，先用 list 工具找到正確的 id 再動手；比對到多筆就先問清楚是哪一筆，不要亂猜。',
     '意思不清楚、或會影響既有資料（改時間、改交辦對象）而你不確定時，先問一句再做。',
@@ -3329,7 +3300,7 @@ function runAgent(question, history, opts) {
 const AGENT_TOOL_LABELS = {
   get_today_overview: '看今日現況', list_notes: '查待辦筆記', add_note: '新增待辦筆記', update_note: '修改待辦筆記', complete_note: '標記完成',
   list_calendar: '查行事曆', add_calendar_event: '新增行程', update_calendar_event: '修改行程', search_gmail: '搜尋郵件', read_gmail_thread: '讀信',
-  get_stock_holdings: '查持股', get_stock_quote: '查報價', get_health_summary: '查健康摘要', get_health_labs: '查檢驗紀錄', get_health_records: '查醫藥紀錄', get_health_reminders: '查健康提醒',
+  get_stock_quote: '查報價', get_health_summary: '查健康摘要', get_health_labs: '查檢驗紀錄', get_health_records: '查醫藥紀錄', get_health_reminders: '查健康提醒',
   get_leadership_framework: '查領導學習架構', get_school_assistant: '查校長助理', remember: '記住', forget: '忘記', queue_pc_task: '交給電腦處理'
 };
 function agentToolLabel(name) { return AGENT_TOOL_LABELS[name] || name; }
