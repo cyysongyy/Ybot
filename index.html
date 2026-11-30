@@ -346,6 +346,17 @@ button:focus-visible,.chip:focus-visible,.tab:focus-visible{outline:2px solid va
 .ovHeadIcon.warn{background:linear-gradient(135deg,#f87171,#dc2626);box-shadow:0 4px 10px rgba(220,38,38,.28);}
 .ovHeadTitle{flex:1;min-width:0;font-size:1.25rem;font-weight:900;letter-spacing:.03em;}
 .pane{display:none;}
+.fdOpen{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;margin-bottom:14px;border:0;border-radius:18px;
+  background:linear-gradient(135deg,var(--pri),var(--pri2));color:#fff;font:800 1rem inherit;font-family:inherit;cursor:pointer;box-shadow:var(--shadow-pri);}
+.fdIntro{font-size:.86rem;line-height:1.7;color:var(--tx2);margin:0 0 12px;}
+.fdWarn{font-size:.86rem;line-height:1.7;background:#fef3c7;color:#78350f;border-radius:14px;padding:10px 14px;margin-bottom:14px;}
+#pane-front h2{font-size:1.05rem;margin:0 0 8px;color:var(--tx);}
+.fdPhrase{font-size:.86rem;line-height:1.7;background:var(--bub);color:var(--tx);border-radius:12px;padding:10px 12px;margin:10px 0;user-select:all;-webkit-user-select:all;}
+.fdRow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+.fdBtn{display:flex;align-items:center;justify-content:center;min-height:48px;box-sizing:border-box;border-radius:12px;border:2px solid var(--pri);
+  background:var(--pri);color:#fff;font-size:.95rem;font-weight:700;font-family:inherit;text-decoration:none;cursor:pointer;padding:0 10px;}
+.fdBtn.alt{background:var(--card);color:var(--tx);}
+.fdSection{font-size:.9rem;font-weight:800;color:var(--tx2);margin:18px 2px 10px;}
 .pane.active{display:block;}
 /* 🏫 校長助理（內嵌同網域的 principal-assistant） */
 .paBar{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:.82rem;color:var(--muted,#64748b);}
@@ -616,6 +627,7 @@ a.ovMailItem:hover{text-decoration:underline;}
     <nav class="menuPanel" id="menuPanel">
       <button class="tab active" data-tab="chat" onclick="switchTab('chat')">💬 對話</button>
       <button class="tab" data-tab="notes" onclick="switchTab('notes')">📝 待辦與筆記</button>
+      <button class="tab" data-tab="front" onclick="switchTab('front')">🚪 總入口</button>
       <!-- 「🏫 校長助理」選單項依使用者要求拿掉（2026-11-15）：首頁已有校長助理區塊，重複。
            分頁本身（pane-pa）還在，從首頁「校長助理」區塊的標題或快速連結進去。 -->
       <!-- 「🧩 其他 App」選單項依使用者要求拿掉（2026-11-16）。設定裡的「我的其他 App」清單
@@ -723,6 +735,7 @@ a.ovMailItem:hover{text-decoration:underline;}
         <div class="heroScheduleMini" id="heroScheduleMini"></div>
       </div>
     </div>
+    <button type="button" class="fdOpen" id="frontOpenBtn" onclick="switchTab('front');window.scrollTo(0,0)">🚪 總入口：校長・讀書・做 App・週報・理財</button>
     <div class="statusLine bad" id="homeBackendWarn" style="display:none;margin:0 0 12px;cursor:pointer;" onclick="switchTab('settings');setTimeout(()=>{const e=document.getElementById('backendVerStatus');if(e)e.scrollIntoView({block:'center'});},300)"></div>
     <div class="statusLine ok" id="homeUpdateWarn" style="display:none;margin:0 0 12px;cursor:pointer;" onclick="reloadApp()">🔄 Ybot 有新版本，點這裡更新 ›</div>
     <div class="card" id="newsCard" style="display:none;"></div>
@@ -874,6 +887,63 @@ a.ovMailItem:hover{text-decoration:underline;}
     </div>
     <iframe class="paFrame" id="paFrame" title="校長助理" loading="lazy" allow="clipboard-write; microphone" referrerpolicy="no-referrer-when-downgrade"></iframe>
     <div class="paHint">校長助理與 Ybot 同網域，AI 金鑰會自動共用（兩邊擇一填寫即可）。若 Google 登入或畫面異常，請改用「新視窗開啟」。</div>
+  </div>
+
+  <!-- 🚪 總入口：只做導引。按鈕只複製下面寫死的文字，不要把 state、筆記、金鑰或任何使用者資料帶進來。
+       repo 是公開的，不要放私人文件網址。 -->
+  <div class="pane" id="pane-front">
+    <p class="fdIntro">先按「① 複製指令」，再按「② 開啟 Claude」貼上。複製沒反應時，長按淺色框裡的文字複製。其他 App 在首頁「🔗 快速連結」。</p>
+    <div class="fdWarn" role="note">這一頁只做導引：按鈕只複製固定文字，不會帶入 Ybot 裡的資料，也不需要密語或金鑰。學生、人事、輔導和帳戶資料請勿輸入 Ybot 對話。</div>
+    <div class="card">
+      <h2>🏫 校長工作</h2>
+      <p class="fdIntro">會議摘要、回饋意見、演講大綱</p>
+      <div class="fdPhrase" id="fd-principal">總入口：請用校長 Agent。我要做會議摘要、回饋意見或演講大綱，請先問我要哪一種。我不會附上學生、人事、輔導或保密資料。</div>
+      <div class="fdRow">
+        <button type="button" class="fdBtn" onclick="copyFrontPhrase('principal',this)">① 複製指令</button>
+        <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>📚 讀書整理（非重點）</h2>
+      <p class="fdIntro">講義 PDF 做成整理檔。藥理講義要先在 Claude 儲存技能更新卡。</p>
+      <div class="fdPhrase" id="fd-study">總入口：請用讀書整理技能。我接下來上傳一份講義 PDF，請做成整理檔。</div>
+      <div class="fdRow">
+        <button type="button" class="fdBtn" onclick="copyFrontPhrase('study',this)">① 複製指令</button>
+        <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>🛠️ 做 App</h2>
+      <p class="fdIntro">網頁、遊戲、校務小工具</p>
+      <div class="fdPhrase" id="fd-app">總入口：請用 Ybot 做 App。開始前先聽我說需求；發布前先問我。</div>
+      <div class="fdRow">
+        <button type="button" class="fdBtn" onclick="copyFrontPhrase('app',this)">① 複製指令</button>
+        <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>📰 AI 學習週報</h2>
+      <p class="fdIntro">每週一清晨產生，需要登入您的 Claude 帳號。</p>
+      <div class="fdPhrase" id="fd-weekly">總入口：請找出我最新一期的 AI 學習週報，給我連結和三個重點。找不到就直接說，不要重新做一份。</div>
+      <div class="fdRow">
+        <button type="button" class="fdBtn" onclick="copyFrontPhrase('weekly',this)">① 複製指令</button>
+        <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
+      </div>
+    </div>
+    <div class="fdSection">理財（和學校分開）</div>
+    <div class="card">
+      <h2>📈 理財</h2>
+      <p class="fdIntro">請開新的對話。持股和帳戶資料不要貼回 Ybot。</p>
+      <div class="fdPhrase" id="fd-finance">總入口：請用理財 Agent。這個對話只談理財，只讀資料，不交易、不給買賣建議。</div>
+      <div class="fdRow">
+        <button type="button" class="fdBtn" onclick="copyFrontPhrase('finance',this)">① 複製指令</button>
+        <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>🖥️ Hermes（電腦）</h2>
+      <p class="fdIntro">尚未開放從手機遠端使用，請在電腦上操作。</p>
+    </div>
   </div>
 
   <div class="pane" id="pane-game">
@@ -1780,6 +1850,20 @@ function switchTab(name){
   if(name==='settings'){fillSettings();renderQaList();renderProfileList();renderSoulList();}
 }
 
+// ── 🚪 總入口 ───────────────────────────
+// 只複製頁面上寫死的那段文字。
+function copyFrontPhrase(key,btn){
+  const el=document.getElementById('fd-'+key);
+  if(!el)return;
+  const show=msg=>{btn.textContent=msg;clearTimeout(btn._t);btn._t=setTimeout(()=>{btn.textContent='① 複製指令';},2500);};
+  const fail=()=>{
+    const r=document.createRange();r.selectNodeContents(el);
+    const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);
+    show('請長按文字複製');
+  };
+  try{navigator.clipboard.writeText(el.textContent.trim()).then(()=>show('已複製 ✓'),fail);}catch(e){fail();}
+}
+
 // ── 設定 ────────────────────────────────
 function populateHourSelects(){
   const opts=Array.from({length:24},(_,h)=>`<option value="${h}">${String(h).padStart(2,'0')}:00</option>`).join('');
@@ -1849,8 +1933,12 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2026-11-30';
+const APP_VERSION='2026-11-30-2';
 const CHANGELOG=[
+  {v:'2026-11-30-2',d:'11/30',items:[
+    '新增「🚪 總入口」：首頁大按鈕或 ☰ 選單打開。校長工作、讀書整理、做 App、AI 週報、理財都從這裡開始：先按「① 複製指令」，再按「② 開啟 Claude」貼上。Hermes 目前只能在電腦上用。',
+    '總入口只做導引，按鈕只複製固定文字，不會帶入你在 Ybot 的資料。'
+  ]},
   {v:'2026-11-30',d:'11/30',items:[
     '首頁「🔗 快速連結」變成所有 App 的入口：新增心象牌卡、SEL 會議資料庫、115 課表系統、鬆弛感、台股、LifeSpan 健康，點一下就開，不用再找網址。不想要的可以到「設定 → 我的其他 App」刪掉。'
   ]},
