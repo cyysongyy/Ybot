@@ -205,6 +205,22 @@ def main():
         assert [m for m, u in urls] == ['POST', 'GET']
         print('pass 密語不放網址')
 
+        # 理財分開：舊版後台還傳持股時，手機不存、不給 AI
+        out = page.evaluate("""() => {
+            state.context = { stock: { n: 1, live: true, dayPct: 4.5, plPct: 12.3,
+              items: [{ code: '9999', name: '虛構股份', dayPct: 4.5, plPct: 12.3, live: true }] } };
+            return buildContextText('我的持股');
+        }""")
+        assert '虛構股份' not in out and '台股持股' not in out, out
+        page.evaluate("""async () => {
+            state.gasUrl = 'https://script.google.com/macros/s/fake/exec';
+            const real = gasGet;
+            gasGet = async () => ({ json: async () => ({ ok: true, context: { notes: [], gmail: [], calendar: [], stock: { n: 1, items: [] } } }) });
+            try { await refreshContext(); } finally { gasGet = real; }
+        }""")
+        assert page.evaluate("state.context && !('stock' in state.context)")
+        print('pass 理財分開')
+
         assert not errors, errors
         print('app tests passed')
         browser.close()

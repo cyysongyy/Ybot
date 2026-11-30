@@ -515,3 +515,58 @@ test('Telegram 按「執行」會做一次，而且不會放掉輪詢拿著的�
   assert.strictEqual(released, 0);
   assert.deepStrictEqual(noteRows(b).map(n => n.content), ['Z']);
 });
+
+// ── 理財分開：持股不可以進到任何 AI 路徑（資料全是虛構的）──
+function withFakeStock(b) {
+  b.run(`
+    getStockHoldings = function () { return [{ code: '9999', qty: 4321, cost: 87.65 }]; };
+    getStockDetail = function () { return { n: 1, live: true, plPct: 12.3, dayPct: 4.5, at: Date.now(),
+      items: [{ code: '9999', name: '虛構股份', dayPct: 4.5, plPct: 12.3, live: true }] }; };
+  `);
+  return b;
+}
+const STOCK_MARKS = /虛構股份|4321|87\.65|台股 1 檔|台股持股（只有/;
+
+test('理財分開：agent 沒有查持股工具，今天概況也不帶持股', () => {
+  const b = withFakeStock(loadBackend());
+  assert.ok(!b.run('AGENT_TOOLS.map(t => t.name)').includes('get_stock_holdings'));
+  b.agent([[['get_today_overview', {}], ['get_stock_holdings', {}]], 'ok']);
+  assert.strictEqual(b.aiRequests.length, 2);
+  assert.doesNotMatch(JSON.stringify(b.aiRequests), STOCK_MARKS);
+});
+
+test('理財分開：Telegram「問」不帶持股，直接指令「今天」仍看得到', () => {
+  const b = withFakeStock(loadBackend());
+  b.aiScript.push('ok');
+  b.run("tgAskAi('虛構問題')");
+  assert.strictEqual(b.aiRequests.length, 1);
+  assert.doesNotMatch(JSON.stringify(b.aiRequests), STOCK_MARKS);
+  assert.match(b.run('tgNowText()'), /台股 1 檔/);
+  assert.doesNotMatch(b.run('tgNowText(true)'), STOCK_MARKS);
+});
+
+test('理財分開：傳給手機的背景資料沒有持股', () => {
+  const b = withFakeStock(loadBackend());
+  assert.doesNotMatch(String(b.run('buildContext.toString()')), /stock/i);
+});
+
+test('理財分開：AI 的信件工具跳過 Ybot 自己寄的信，其他信照常', () => {
+  const b = loadBackend();
+  const thread = (id, subject, from, body) => ({
+    getId: () => id, getFirstMessageSubject: () => subject, isUnread: () => false,
+    getMessages: () => [{ getFrom: () => from, getTo: () => 'x', getDate: () => new Date(), getPlainBody: () => body, getAttachments: () => [] }]
+  });
+  const all = [
+    thread('own', '🤖 Ybot 每日簡報', 'Me <me@example.com>', '虛構股份 4321'),
+    thread('reply', 'Re: 🌙 Ybot 晚間提醒', 'me@example.com', '虛構股份 4321'),
+    thread('other', '關於 Ybot 的問題', 'friend@example.org', 'hello-friend'),
+    thread('plain', '開會通知', 'me@example.com', 'hello-meeting')
+  ];
+  b.g.Session = { getEffectiveUser: () => ({ getEmail: () => 'me@example.com' }) };
+  b.g.GmailApp = { search: () => all, getThreadById: id => all.find(t => t.getId() === id) };
+  b.agent([[['search_gmail', { query: 'x' }], ['read_gmail_thread', { threadId: 'own' }], ['read_gmail_thread', { threadId: 'other' }]], 'ok']);
+  const sent = JSON.stringify(b.aiRequests);
+  assert.doesNotMatch(sent, STOCK_MARKS);
+  assert.match(sent, /hello-friend/);
+  assert.match(sent, /hello-meeting/);
+});
