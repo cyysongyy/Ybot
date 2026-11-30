@@ -1303,7 +1303,13 @@ function defaults(){return{
     {id:'ck-schadmin',name:'校務管理系統',url:'https://cyysongyy.github.io/CK-SCHADMIN/',apiUrl:''},
     {id:'micro-politics',name:'Micro Politics',url:'https://cyysongyy.github.io/micro-politics/',apiUrl:''},
     {id:'footdrop-rehab',name:'垂足復健 5 步驟',url:'https://cyysongyy.github.io/5-steps-rehab-for-footdrop/',apiUrl:''},
-    {id:'young-app-library',name:'Young App Library',url:'https://cyysongyy.github.io/Young-App-Library/',apiUrl:''}
+    {id:'young-app-library',name:'Young App Library',url:'https://cyysongyy.github.io/Young-App-Library/',apiUrl:''},
+    {id:'card-oracle',name:'心象牌卡',url:'https://cyysongyy.github.io/card-oracle/',apiUrl:''},
+    {id:'sel-archive',name:'SEL 會議資料庫',url:'https://cyysongyy.github.io/sel-archive/',apiUrl:''},
+    {id:'class-schedule',name:'115 課表系統',url:'https://cyysongyy.github.io/115classschedule/',apiUrl:''},
+    {id:'zen-strength',name:'鬆弛感',url:'https://cyysongyy.github.io/zen-strength-reflection/',apiUrl:''},
+    {id:'tw-stock',name:'台股',url:'https://cyysongyy.github.io/stock/',apiUrl:''},
+    {id:'lifespan-health',name:'LifeSpan 健康',url:'https://cyysongyy.github.io/health/',apiUrl:''}
   ],
   notes:[],chat:[],profile:[],rules:[],
   context:null,contextAt:null
@@ -1843,8 +1849,11 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2026-11-28-4';
+const APP_VERSION='2026-11-30';
 const CHANGELOG=[
+  {v:'2026-11-30',d:'11/30',items:[
+    '首頁「🔗 快速連結」變成所有 App 的入口：新增心象牌卡、SEL 會議資料庫、115 課表系統、鬆弛感、台股、LifeSpan 健康，點一下就開，不用再找網址。不想要的可以到「設定 → 我的其他 App」刪掉。'
+  ]},
   {v:'2026-11-28-4',d:'11/28',items:[
     '隱私加強：校務系統資料不再送身分證字號、薪資、電話、地址、生日，也不送學生姓名、學號和個人成績，只送各班人數和 5 人以上的班級平均。所以 Ybot 不能再回答個別學生的成績。',
     '手機端 AI 和會議整理想新增、修改、完成、刪除或加行程時，都要你按「✅ 執行」才會做。後台 Agent 看過信件或行事曆之後也一樣，Telegram 會傳按鈕。',
