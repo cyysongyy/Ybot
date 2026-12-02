@@ -39,10 +39,9 @@ test('PR 改了後台就一定要改 BACKEND_VERSION', t => {
   assert.notStrictEqual(v(backend), v(before), '後台改了但版本號沒改，使用者不會知道要重貼');
 });
 
-test('後台和手機的領導架構、判斷規則一致', () => {
-  assert.strictEqual(
-    pick(app, /const LEADERSHIP_OUTLINE=`([\s\S]*?)`;/, 'LEADERSHIP_OUTLINE'),
-    pick(backend, /const LEADERSHIP_FRAMEWORK = `([\s\S]*?)`;/, 'LEADERSHIP_FRAMEWORK'));
+// 領導架構本文已移到後台試算表的「參考智庫」（PR #176），程式裡不再有 LEADERSHIP_OUTLINE／
+// LEADERSHIP_FRAMEWORK，所以只比對還在程式裡的判斷規則。
+test('後台和手機的領導問題判斷規則一致', () => {
   assert.strictEqual(
     pick(app, /const LEAD_HINTS=(\/.*\/i);/, 'LEAD_HINTS'),
     pick(backend, /const LEAD_RE = (\/.*\/i);/, 'LEAD_RE'));
