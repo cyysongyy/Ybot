@@ -735,7 +735,7 @@ a.ovMailItem:hover{text-decoration:underline;}
         <div class="heroScheduleMini" id="heroScheduleMini"></div>
       </div>
     </div>
-    <button type="button" class="fdOpen" id="frontOpenBtn" onclick="switchTab('front');window.scrollTo(0,0)">🚪 總入口：校長・讀書・做 App・週報・理財</button>
+    <button type="button" class="fdOpen" id="frontOpenBtn" onclick="switchTab('front');window.scrollTo(0,0)">🚪 總入口：校長・健康・理財</button>
     <div class="statusLine bad" id="homeBackendWarn" style="display:none;margin:0 0 12px;cursor:pointer;" onclick="switchTab('settings');setTimeout(()=>{const e=document.getElementById('backendVerStatus');if(e)e.scrollIntoView({block:'center'});},300)"></div>
     <div class="statusLine ok" id="homeUpdateWarn" style="display:none;margin:0 0 12px;cursor:pointer;" onclick="reloadApp()">🔄 Ybot 有新版本，點這裡更新 ›</div>
     <div class="card" id="newsCard" style="display:none;"></div>
@@ -894,15 +894,35 @@ a.ovMailItem:hover{text-decoration:underline;}
   <div class="pane" id="pane-front">
     <p class="fdIntro">先按「① 複製指令」，再按「② 開啟 Claude」貼上。複製沒反應時，長按淺色框裡的文字複製。其他 App 在首頁「🔗 快速連結」。</p>
     <div class="fdWarn" role="note">這一頁只做導引：按鈕只複製固定文字，不會帶入 Ybot 裡的資料，也不需要密語或金鑰。學生、人事、輔導和帳戶資料請勿輸入 Ybot 對話。</div>
+    <div class="fdSection">三個 Agent（各自獨立，不共用資料）</div>
     <div class="card">
-      <h2>🏫 校長工作</h2>
-      <p class="fdIntro">會議摘要、回饋意見、演講大綱</p>
+      <h2>🏫 校長</h2>
+      <p class="fdIntro">會議摘要、回饋意見、演講大綱。只用沒有個資的文件。</p>
       <div class="fdPhrase" id="fd-principal">總入口：請用校長 Agent。我要做會議摘要、回饋意見或演講大綱，請先問我要哪一種。我不會附上學生、人事、輔導或保密資料。</div>
       <div class="fdRow">
         <button type="button" class="fdBtn" onclick="copyFrontPhrase('principal',this)">① 複製指令</button>
         <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
       </div>
     </div>
+    <div class="card">
+      <h2>🩺 健康</h2>
+      <p class="fdIntro">請開新的對話。檢查報告和健康資料不要貼回 Ybot。技能還在準備中。</p>
+      <div class="fdPhrase" id="fd-health">總入口：請用健康 Agent。這個對話只談健康，只整理資料，不診斷、不建議用藥。</div>
+      <div class="fdRow">
+        <button type="button" class="fdBtn" onclick="copyFrontPhrase('health',this)">① 複製指令</button>
+        <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
+      </div>
+    </div>
+    <div class="card">
+      <h2>📈 理財</h2>
+      <p class="fdIntro">請開新的對話。持股和帳戶資料不要貼回 Ybot。</p>
+      <div class="fdPhrase" id="fd-finance">總入口：請用理財 Agent。這個對話只談理財，只讀資料，不交易、不給買賣建議。</div>
+      <div class="fdRow">
+        <button type="button" class="fdBtn" onclick="copyFrontPhrase('finance',this)">① 複製指令</button>
+        <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
+      </div>
+    </div>
+    <div class="fdSection">其他</div>
     <div class="card">
       <h2>📚 讀書整理（非重點）</h2>
       <p class="fdIntro">講義 PDF 做成整理檔。藥理講義要先在 Claude 儲存技能更新卡。</p>
@@ -927,16 +947,6 @@ a.ovMailItem:hover{text-decoration:underline;}
       <div class="fdPhrase" id="fd-weekly">總入口：請找出我最新一期的 AI 學習週報，給我連結和三個重點。找不到就直接說，不要重新做一份。</div>
       <div class="fdRow">
         <button type="button" class="fdBtn" onclick="copyFrontPhrase('weekly',this)">① 複製指令</button>
-        <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
-      </div>
-    </div>
-    <div class="fdSection">理財（和學校分開）</div>
-    <div class="card">
-      <h2>📈 理財</h2>
-      <p class="fdIntro">請開新的對話。持股和帳戶資料不要貼回 Ybot。</p>
-      <div class="fdPhrase" id="fd-finance">總入口：請用理財 Agent。這個對話只談理財，只讀資料，不交易、不給買賣建議。</div>
-      <div class="fdRow">
-        <button type="button" class="fdBtn" onclick="copyFrontPhrase('finance',this)">① 複製指令</button>
         <a class="fdBtn alt" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">② 開啟 Claude</a>
       </div>
     </div>
@@ -1963,8 +1973,12 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2026-12-02';
+const APP_VERSION='2026-12-02-2';
 const CHANGELOG=[
+  {v:'2026-12-02-2',d:'12/2',items:[
+    '「🚪 總入口」改成三個各自獨立的 Agent：校長、健康、理財。每個都在新的 Claude 對話裡使用，彼此不共用資料；讀書整理、做 App、AI 週報移到下面的「其他」。',
+    '新增「🩺 健康」入口。技能還在準備中，健康資料請不要貼回 Ybot。'
+  ]},
   {v:'2026-12-02',d:'12/2',items:[
     '新增「📚 參考智庫」（設定頁）：校長培訓課程重點這類參考資料，存在你自己的後台試算表，不放到 GitHub。問到帶老師、溝通衝突、團隊發展、人才培育時，Ybot 會從智庫找相關段落來回答，並說出自哪一堂課。原本寫在程式裡的「領導學習」重點已經拿掉，請把課程檔上傳到參考智庫。要先更新後台。',
   ]},

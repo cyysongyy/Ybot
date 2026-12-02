@@ -221,6 +221,20 @@ def main():
         assert page.evaluate("state.context && !('stock' in state.context)")
         print('pass 理財分開')
 
+        # 總入口：三個各自獨立的 Agent，按鈕只複製固定文字，不帶 Ybot 資料
+        page.evaluate("state.notes = [{ id: 'n1', type: 'note', content: '虛構的私人筆記' }]")
+        fd = page.evaluate("""() => {
+            const ids = ['principal', 'health', 'finance'];
+            const sec = [...document.querySelectorAll('#pane-front .fdSection')].map(e => e.textContent);
+            return { ids: ids.map(k => !!document.getElementById('fd-' + k)),
+                     sec, order: ids.map(k => document.getElementById('fd-' + k).compareDocumentPosition(document.getElementById('fd-study')) & 4),
+                     health: document.getElementById('fd-health').textContent,
+                     all: [...document.querySelectorAll('#pane-front .fdPhrase')].map(e => e.textContent).join('|') };
+        }""")
+        assert all(fd['ids']) and len(fd['sec']) == 2 and all(fd['order'])
+        assert '不診斷' in fd['health'] and '虛構的私人筆記' not in fd['all']
+        print('pass 總入口三個 Agent')
+
         assert not errors, errors
         print('app tests passed')
         browser.close()
