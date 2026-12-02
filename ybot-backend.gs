@@ -42,7 +42,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-12-01';
+const BACKEND_VERSION = '2026-12-02';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -304,6 +304,13 @@ function doPost(e) {
     return doGet({ parameter: Object.assign({}, body.params || {}, { action: String(body.get || ''), t: body.t }) });
   }
 
+  if (action === 'libraryImport') {
+    try { return jsonResp({ ok: true, sections: libImport(body.course, body.markdown), list: libList() }); }
+    catch (err) { return jsonResp({ ok: false, error: String(err.message || err) }); }
+  }
+  if (action === 'libraryList') return jsonResp({ ok: true, list: libList() });
+  if (action === 'libraryDelete') { libDelete(body.course); return jsonResp({ ok: true, list: libList() }); }
+  if (action === 'librarySearch') return jsonResp({ ok: true, sections: librarySearch(body.query, body.k || 4) });
   if (action === 'addNote') {
     const { note } = setupSheets();
     const n = body.note || {};
@@ -3021,10 +3028,14 @@ const AGENT_TOOLS = [
     }
   },
   {
-    name: 'get_leadership_framework',
-    description: '取得 Young 上過的「校長領導學習」課程架構：四種領導思維、四個領導面向、教師九種內在需求、四個施力點、影響圈與 Small Win，以及老師常見話語背後的意義與回應方式。使用者問學校領導、帶老師、推動改變、老師抗拒、共備、觀議課、會議經營、團隊氛圍時，先用這個再回答。',
-    parameters: { type: 'object', properties: {} },
-    run: function () { return { framework: LEADERSHIP_FRAMEWORK }; }
+    name: 'search_library',
+    description: '查 Young 的「參考智庫」（校長培訓課程的重點整理：領導學習、發展團隊等）。' +
+      '使用者問學校領導、帶老師、推動改變、老師抗拒、溝通衝突、團隊發展、人才培育、共備、觀議課、會議經營、團隊氛圍，或老師說的話背後的意思時，先用這個找相關段落再回答，並說明出自哪一堂課。',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: '要找的主題或關鍵字，例如「老師抗拒觀課」「跨處室協作」' } }, required: ['query'] },
+    run: function (a) {
+      const r = librarySearch((a && a.query) || '', 5);
+      return r.length ? { sections: r } : { sections: [], note: '參考智庫裡沒有找到相關段落（也可能還沒上傳課程檔）。照一般知識回答，並說明不是出自他的課程。' };
+    }
   },
   {
     name: 'get_school_assistant',
@@ -3138,117 +3149,92 @@ function agentProfileLines() {
   } catch (e) { return []; }
 }
 
-// ── 校長領導學習架構（Young 上過的校長培訓課程，2026-11-27 使用者交代當成對話的重要參考依據）──
-// 原始簡報不放進 repo（repo 是公開的，那是講師的課程教材）；這裡只放重點整理。
-// 前端 index.html 的 LEADERSHIP_OUTLINE 是同一份文字（手機端 AI 備援用），改的話兩邊一起改。
-const LEADERSHIP_FRAMEWORK = `校長領導學習架構（出自 Young 115/11/13 參加的校長培訓〈第三堂課：領導學習〉，依講義重點整理，非逐字）
+// ── 📚 參考智庫（校長培訓課程重點等，2026-12-02 起）──────────────
+// 課程內容不放進 GitHub（repo 是公開的），只存在使用者自己的後台試算表「參考智庫」分頁：
+// 一列一段（course／section／content）。從 Ybot 設定頁上傳 .md，後台依標題切段存進來。
+// 對話時用 librarySearch 找最相關的幾段，帶進系統提示或由 agent 工具 search_library 查。
+const LIB_SHEET = '參考智庫';
+const LIB_COLS = ['id', 'course', 'section', 'content', 'updatedAt'];
+const LIB_MAX_CELL = 45000;   // 試算表一格上限約 5 萬字
+function libSheet() { return ensureSheet(LIB_SHEET, LIB_COLS); }
+// 依 Markdown 標題（# ～ ###）或「一、二、…」開頭的行切段；太長的段再依空行切開。
+function libSplit(md) {
+  const lines = String(md || '').replace(/\r/g, '').split('\n');
+  const out = []; let title = '前言'; let buf = [];
+  const flush = () => {
+    const body = buf.join('\n').trim(); buf = [];
+    if (!body) return;
+    if (body.length <= 3000) { out.push({ section: title, content: body }); return; }
+    let part = ''; let n = 1;
+    body.split(/\n\s*\n/).forEach(p => {
+      if ((part + '\n\n' + p).length > 3000 && part) { out.push({ section: title + '（' + (n++) + '）', content: part.trim() }); part = ''; }
+      part += (part ? '\n\n' : '') + p;
+    });
+    if (part.trim()) out.push({ section: title + (n > 1 ? '（' + n + '）' : ''), content: part.trim() });
+  };
+  lines.forEach(l => {
+    const h = l.match(/^#{1,3}\s+(.+)$/) || l.match(/^([一二三四五六七八九十]+、.+)$/);
+    if (h) { flush(); title = h[1].trim(); }
+    else buf.push(l);
+  });
+  flush();
+  return out.map(x => ({ section: x.section.slice(0, 200), content: x.content.slice(0, LIB_MAX_CELL) }));
+}
+function libImport(course, markdown) {
+  course = String(course || '').trim().slice(0, 100);
+  if (!course) throw new Error('缺少課程名稱');
+  const parts = libSplit(markdown);
+  if (!parts.length) throw new Error('檔案裡沒有讀到內容');
+  libDelete(course);
+  const sh = libSheet(); const now = new Date().toISOString();
+  const rows = parts.map((x, i) => [course + '#' + (i + 1), course, x.section, x.content, now]);
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, LIB_COLS.length).setValues(rows);
+  return parts.length;
+}
+function libDelete(course) {
+  const sh = libSheet(); const data = sh.getDataRange().getValues();
+  for (let i = data.length - 1; i >= 1; i--) if (String(data[i][1]) === String(course)) sh.deleteRow(i + 1);
+}
+function libList() {
+  const rows = sheetToObjects(libSheet(), LIB_COLS); const m = {};
+  rows.forEach(r => { m[r.course] = m[r.course] || { course: r.course, sections: 0, updatedAt: r.updatedAt }; m[r.course].sections++; });
+  return Object.keys(m).map(k => m[k]);
+}
+// 關鍵字相關度：把問題拆成兩字一組（中文沒有空白可以斷詞），看有多少組出現在段落裡；
+// 段落標題命中加重。回傳最相關的前 k 段（低於門檻的不要，免得塞一堆不相干的內容）。
+function librarySearch(query, k) {
+  k = k || 4;
+  const q = calNorm(query); if (!q) return [];
+  const grams = calGrams(q).filter((g, i, a) => a.indexOf(g) === i);
+  if (!grams.length) return [];
+  let rows = [];
+  try { rows = sheetToObjects(libSheet(), LIB_COLS); } catch (e) { return []; }
+  return rows.map(r => {
+    const body = calNorm(r.content), head = calNorm(r.course + r.section);
+    let hit = 0;
+    grams.forEach(g => { if (head.indexOf(g) >= 0) hit += 2; else if (body.indexOf(g) >= 0) hit += 1; });
+    return { course: r.course, section: r.section, content: r.content, score: hit / grams.length };
+  }).filter(r => r.score >= 0.25).sort((a, b) => b.score - a.score).slice(0, k)
+    .map(r => ({ course: r.course, section: r.section, content: String(r.content).slice(0, 3000) }));
+}
 
-核心：校長的責任是促進全校的學習——學生的學習、教師的專業成長、團隊共學、學校組織的持續發展。
-思考路徑：Why（領導圖像映照出自己的思維）→ How（領導面向與施力點）→ What（影響圈內的 Small Win）。
-
-一、四種領導思維（每種都是長處，也各有盲點；好校長能依情境切換，並借助團隊互補）
-1. 運作機制：擅長分工、流程、讓工作銜接推進（創造效率與秩序）。容易看不見人的感受與背後需要。
-2. 決策權責：擅長釐清誰決定、誰承擔，給團隊依靠與底線（提供保護）。容易看不見團隊的專業聲音與現場資訊，老師會習慣等校長定案。
-3. 視野格局：擅長把眼前問題連到長遠方向、排優先（指引方向與意義）。容易看不見眼前的急迫需求與可行的下一步；老師已經很累時談趨勢，會像唱高調。
-4. 組織文化：擅長傾聽、維持信任與安心表達（孕育信任與真實改變）。容易看不見需要明確決定的議題、角色界線與推進節奏。
-提醒：危機常發生在「只會用同一招」。老師因怕失敗而抗拒創新時，只用權責去壓，會換來陽奉陰違。
-
-二、四個領導面向（思維落到學校現場）
-- 運作機制 → 建立教師協作共創的機制：穩定的共備與協作流程，讓每個人的貢獻被看見、有歸屬、規則公開一致。
-- 決策權責 → 以學生學習證據做決策：用證據支持專業判斷，說清老師可自行調整的範圍、校長要承擔的責任。
-- 視野格局 → 凝聚聚焦學生學習的共同願景：把願景轉成具體的學習目標，讓老師從學生進展看見自己的貢獻。
-- 組織文化 → 營造心理安全的團隊氛圍：能安心提問、有自主調整的空間與工作餘裕，可以嘗試再修正。
-
-三、教師的九種內在需求（抗拒的背後，常是需求沒被接住）
-我是誰（自我價值）：1-1 勝任感與專業尊嚴、1-2 被看見與被肯定、1-3 成長與自我實現
-我在哪裡（關係與環境）：2-1 心理安全感、2-2 歸屬感與被接納、2-3 公平與一致性
-我為何而戰（控制與意義）：3-1 自主權與掌控感、3-2 意義感與目標確認、3-3 餘裕與邊界感
-面向與需求的主要對應：協作機制↔1-2、2-2、2-3；證據決策↔1-1、1-2、1-3；共同願景↔1-1、3-2；心理安全↔2-1、3-1、3-3。
-- 一個抗拒可能同時交織多種需求。例：不願被觀課＝怕暴露不足（2-1）＋怕變成能力評比（1-1）→ 營造共學氛圍、以學生學習證據討論下一步而不是評比老師，並說清老師可決定的範圍與校長的支持。
-- 領導沒對準需求會有隱形成本。例：只談願景、卻沒讓老師安心說困難、沒留嘗試的時間，願景就變成壓力，侵蝕自主感與工作邊界（3-1、3-3）。
-- 解讀抗拒的三步：觀察（多看，特別是反例）→ 同頻（先開啟對話）→ 核對（確認要支持的方向）。轉念不是替所有行為找藉口。
-常見的老師話語怎麼解讀、怎麼回應，見第六節。
-
-四、校長的「隱形之手」：四個施力點（老師會經過、碰到、經歷的地方，就是施力點）
-A 重要時刻（晨會、校務會議、共備開場）：讓大家看見團隊重視的價值與方向。
-B 日常對話（走廊、巡堂後的一句話）：讓成員說出觀察、疑問與困難，引發反思。
-C 空間呈現（牆面、展示區）：讓學習歷程與團隊的努力足跡被看見。
-D 系統條件（時間、流程、分工、資源、表單）：移除卡點，讓共學與持續改進變成日常工作的一部分。
-視角翻轉：從「看成果、評表現」轉為「看歷程、促發展」——晨會分享一段嘗試與修正的歷程，而不只是亮點；用非評價式的提問邀老師說觀察與下一步；展示修改軌跡而不是完美成品；觀議課記錄學生的理解、困惑與參與，以及團隊如何依證據調整，而不是檢核老師有沒有用策略。
-自問：「因為這個，組織的學習風景有了什麼不一樣？」
-
-五、落地：影響圈與 Small Win
-- 關注圈：在乎但無法單方面決定的事（教育處的要求、家長的焦慮、資深老師的抗拒）。行動如果需要「改變別人」，就是在挑戰關注圈，容易無力。
-- 影響圈：自己一個人就能立刻啟動的事（你的視角、你的提問、你開會的第一句話）。
-- Small Win 從影響圈起手，雙重檢驗：有沒有支持性、是不是在影響圈內。小事累積信任與安全感，影響力是擴散出來的，不是砸出來的；慢慢來，比較快。
-- 領導圖像：1.0 看見自己的慣性與優勢 → 2.0 保留優勢、擴充回應團隊需要的方式 → 3.0 用某個施力點做一個 Small Win，觀察一個看得到的變化（學生理解、教師嘗試、團隊共學或組織條件），再調整下一步。
-- 範例：原本像駕駛（決策權責），想擴充像園丁的組織文化。下次共備開場安排 5 分鐘「學生學習觀察圈」：校長先分享一個自己還沒想通的學生作答，邀老師提出觀察或疑問，一起選一個想深入了解的學習問題；觀察老師是否更願意提出不同看法、團隊能否共同形成問題。
-最終方向：讓學校成為學習型組織（團隊學習、共同願景、系統思考、心智模式、個人精進），持續從學生學習中理解、調整與成長。
-
-六、老師話語背後的意義（先聽懂，再回應）
-解讀方法：同一句話分三層聽——
-- 現象層：他說了什麼、做了什麼（表面的抱怨、拒絕或沉默）。
-- 結構層：學校的時間、流程、分工、評量方式，是不是讓這句話變得「合理」（例如計畫一直疊加、沒有共備時間、觀課紀錄像考核）。
-- 信念層：他相信什麼、擔心什麼（例如「教學是自己的事」「失敗會被追究」「學生的條件決定一切」）。
-句型：「老師的抗拒，或許不是因為〔表面理由〕，而是因為〔背後的需求〕。」
-步驟：觀察（找反例：他在什麼時候其實願意投入？）→ 同頻（先承認他說的那部分是真的）→ 核對（用問句確認，不替他下結論）。
-以下是常見話語的可能意義，都是假設、要核對：
-
-1.「又來新計畫了，資料抄一抄、應付一下就好。」
-可能的意義：看不到這件事跟學生學習有什麼關係（3-2 意義感）；工作已經滿了（3-3 餘裕）；以前的計畫做完沒下文、付出沒被看見（1-2）。結構上常是計畫疊加、只要成果表件。
-可以怎麼做：先刪減或合併（系統條件）；說清這件事要解決學生的哪個問題（視野格局）；讓產出真的回到教學現場被用到。
-可以說：「這個計畫如果只是多一份表件，我也不想要。我們先看它能不能幫到你班上哪一群孩子；用不到的部分，我來想辦法減。」
-
-2.「這屆學生真的很難教，基礎差、家長又不管，再怎麼教也沒用。」
-可能的意義：努力沒有成效的挫折與無力（1-1 勝任感）；怕成績被拿來評價自己（2-1）；希望辛苦被理解（1-2）。信念上把成果歸因於外在條件。
-可以怎麼做：先承認難處；用學生學習證據把「沒用」拆小（哪幾個孩子、卡在哪個概念）；一起試一個小改變，看見小進步。
-可以說：「這屆真的不容易。我們先找出三個最卡的孩子，看他們卡在哪一步，試一個小方法兩週，再一起看有沒有差。」
-
-3.「我自己的課都上不完，不要叫我去觀課，也不習慣別人來看我上課，各教各的就好。」
-可能的意義：怕暴露不足、怕被評價（2-1、1-1）；時間被擠壓（3-3）；相信教學是私人領域。結構上常是觀課紀錄像考核、沒有安排代課。
-可以怎麼做：觀課改成看學生（記錄學生的理解與困惑），不評老師；從自願、短時間開始，校長先開放自己的課；把時間問題處理掉（代課、課務調整）。
-可以說：「這次不是看你教得好不好，是一起看孩子在哪裡卡住。我先開我的課讓大家看，你來十五分鐘就好，課務我來調。」
-
-4.「要我試新教法，萬一學生月考成績掉下來、家長打電話投訴，你會挺我嗎？」
-可能的意義：這其實是願意嘗試的信號，他問的是安全網（2-1 心理安全感、3-1 自主權）。
-可以怎麼做：明確說出校長承擔的範圍（決策權責）：先說好試行的單元、時間與評估方式；家長溝通校長一起出面；成效用學生學習證據看，不只看月考。
-可以說：「會。我們先說好試哪個單元、試幾週、怎麼看效果；家長那邊有疑問，我跟你一起說明。」
-
-5.「我快退休了」「我教了二十年都是這樣教。」
-可能的意義：經驗沒被尊重（1-1 專業尊嚴、1-2 被看見）；看不出改變的意義（3-2）。
-可以怎麼做：先請他分享經驗，把他的專長變成團隊資源（帶新進老師、示範一堂課）；新做法連結到他本來就重視的事。
-可以說：「你這套帶班方法很多年輕老師都想學，可不可以先分享給大家？我們再看新的做法裡，哪些可以接在你原本的做法上。」
-
-6.「這又不是我的工作」「為什麼又是我？」
-可能的意義：在意公平（2-3）；需要邊界（3-3）；付出沒被看見（1-2）。
-可以怎麼做：檢查分工是不是真的不均；建立公開、輪替的分工規則；具體說出他之前的付出。
-可以說：「謝謝你提出來，你上學期接了好幾件事我都記得。我們把這學期的分工攤開來看一次，不公平的地方我來調。」
-
-7. 會議上沉默，或說「都可以」「校長決定就好」。
-可能的意義：說了沒用，或說了怕被記住（2-1）；習慣等校長定案（決策權責太強的副作用）；沒有被邀請參與（2-2）。
-可以怎麼做：先讓每個人寫下或兩兩討論再分享；校長最後才說；明確把一部分決定權交給團隊。
-可以說：「這件事我還沒有答案，想先聽你們在班上看到的狀況。每個人先寫一個觀察，我們再一起看。」
-
-8.「因為學校規定只有 15 分鐘，所以其他的活動沒辦法做完。」（老師帶活動不順，對學生把原因推給規定或上面）
-可能的意義：活動沒帶好，用規定保住面子（1-1 勝任感與專業尊嚴）；覺得時間被規定綁住、沒有調整空間（3-1 自主權、3-3 餘裕）；不太認同這個活動或不清楚它的目的，所以只求做完（3-2 意義感）；怕延長時間會被說不守規定（2-1）。結構上可能真的是時間太短、流程設計塞太多。信念上可能把活動當成「交差的任務」，而不是跟學生的對話。
-可以怎麼核對：私下、不帶評價地問，例如「那天圍圈你覺得最卡的是哪一段？」「15 分鐘夠不夠？你本來想帶到哪裡？」看他是時間不夠、方法不熟，還是不認同目的。
-可以怎麼做：先肯定他願意帶；把時間與流程的問題攤開談（系統條件：時間是否調整、流程是否精簡）；不熟的話安排有經驗的老師示範或一起帶（協作機制）；再談這個活動對學生的意義，讓他知道可以依學生狀況彈性調整（共同願景、心理安全）。
-可以說：「謝謝你那天帶圍圈。我想聽聽你的感覺，15 分鐘是不是太趕？如果時間不夠，我們可以一起看要怎麼調，你可以依學生的狀況決定先做哪一段。」
-
-提醒：這些都是可能的解讀，不是標籤。要用觀察和提問核對；不要直接對老師說「你其實是缺乏安全感」這類話。`;
 
 // 問題像是在問「老師／同事／家長說的話是什麼意思、怎麼回應」或學校領導時，
-// 直接把架構放進系統提示，不靠 AI 自己決定要不要呼叫 get_leadership_framework。
+// 直接把參考智庫裡最相關的段落放進系統提示，不靠 AI 自己決定要不要呼叫 search_library。
 // 2026-11-27：使用者問「圍圈活動老師跟小朋友說只有 15 分鐘…背後的意思」，agent 卻去查行事曆、回了近幾天行程。
 // 前端 index.html 的 LEAD_HINTS 是同一條規則，改的話兩邊一起改。
 const LEAD_RE = /背後的?(意思|意義|用意|想法)|言下之意|弦外之音|是什麼意思|為什麼(會)?這樣說|怎麼回應|怎麼回(他|她)|怎麼跟(他|她|老師|主任)說|(老師|主任|組長|同事|家長).{0,24}(說|講|抱怨|回我|跟我)|領導|帶領|帶老師|帶團隊|推動|推行|老師.{0,6}(抗拒|不配合|不願|反彈|消極|應付)|共備|觀課|議課|觀議課|校務會議|行政團隊|團隊氛圍|學習型組織|small ?win|影響圈|教師社群|專業成長|願景/i;
 function leadershipInject(question) {
   if (!LEAD_RE.test(String(question || ''))) return '';
+  const lib = librarySearch(question, 4);
   return '\n\n【這一題】看起來是在問學校領導，或是老師／同事／家長說的話背後的意思、要怎麼回應。' +
-    '請直接用下面這套 Young 上過的校長領導學習架構回答：先解讀這句話或這個行為背後可能的意義（給兩三種可能，說明要怎麼核對），' +
-    '再給回應的做法，以及他可以直接說的話。題目裡提到的活動或會議只是情境，不是要你查行事曆或待辦；' +
+    '請用 Young 上過的校長培訓課程架構回答（下面是從他的參考智庫找出的相關段落；不夠的話可以再用 search_library 查）：' +
+    '先解讀這句話或這個行為背後可能的意義（給兩三種可能，說明要怎麼核對），再給回應的做法，以及他可以直接說的話，並說明出自哪一堂課。' +
+    '題目裡提到的活動或會議只是情境，不是要你查行事曆或待辦；' +
     '除非使用者明確問時間、行程或待辦，否則不要呼叫行事曆、待辦或今日現況的工具，也不要列出行程；但他明確要你做事（例如加待辦、排行程）時照常去做。' +
-    '不要寫出架構的標題或編號，自然地講。\n' + LEADERSHIP_FRAMEWORK;
+    '不要寫出架構的標題或編號，自然地講。' +
+    (lib.length ? '\n' + lib.map(x => '〔' + x.course + '｜' + x.section + '〕\n' + x.content).join('\n\n')
+      : '\n（參考智庫裡沒有找到相關段落；照一般領導知識回答，並說明不是出自他的課程。）') + '\n';
 }
 
 function agentSystemPrompt(channel) {
@@ -3270,7 +3256,7 @@ function agentSystemPrompt(channel) {
     '任何工具回傳 pending_approval 時，代表還沒生效：要告訴使用者需要按核准，不可以說已經記住、忘記、新增、修改、完成或排入了。',
     '提到「明天」「下禮拜三」這類相對時間，請自己換算成確切日期再帶給工具。',
     '使用者要找某個特定活動（例如「北港農工運動會是哪天」），用 list_calendar 時一定要帶 query（活動名稱的關鍵字），不知道日期就不要給 from／to；找不到時換個較短的關鍵字（例如只用「運動會」）再查一次，再跟使用者說查不到。',
-    '使用者問到學校領導、帶領老師、推動計畫或改變、老師抗拒或不配合、共備、觀議課、會議經營、團隊氛圍、教師專業成長、學習型組織這類問題時，先呼叫 get_leadership_framework，依 Young 上過的這套校長領導學習架構回答：先辨認情境裡老師可能的內在需求，再建議對應的領導面向與施力點，最後給一個影響圈內、他明天就能做的 Small Win，以及要觀察什麼變化。使用者轉述老師說的話時，先照架構第六節解讀這句話背後可能的意義（給兩三種可能、說要怎麼核對），再給回應做法和他可以直接說的話。不要寫出架構的標題或編號，自然地講；需要他說話時，把那幾句話寫出來。',
+    '使用者問到學校領導、帶領老師、推動計畫或改變、老師抗拒或不配合、共備、觀議課、會議經營、團隊氛圍、教師專業成長、學習型組織這類問題時，先呼叫 search_library 查他的參考智庫，依 Young 上過的校長培訓課程架構回答：先辨認情境裡老師可能的內在需求，再建議對應的領導面向與施力點，最後給一個影響圈內、他明天就能做的 Small Win，以及要觀察什麼變化。使用者轉述老師說的話時，先解讀這句話背後可能的意義（給兩三種可能、說要怎麼核對），再給回應做法和他可以直接說的話。不要寫出架構的標題或編號，自然地講；需要他說話時，把那幾句話寫出來。',
     '',
     '回答規則：繁體中文；簡短，先講結論；' + (channel === 'telegram' ? '純文字，不要用 Markdown 符號（不要 ** 和 #）；' : '可以用簡單的換行與項目符號；') +
     '金額用千分位，百分比保留一位小數；不要把工具回傳的 id 唸給使用者聽。',
@@ -3336,7 +3322,7 @@ const AGENT_TOOL_LABELS = {
   get_today_overview: '看今日現況', list_notes: '查待辦筆記', add_note: '新增待辦筆記', update_note: '修改待辦筆記', complete_note: '標記完成',
   list_calendar: '查行事曆', add_calendar_event: '新增行程', update_calendar_event: '修改行程', search_gmail: '搜尋郵件', read_gmail_thread: '讀信',
   get_stock_quote: '查報價', get_health_summary: '查健康摘要', get_health_labs: '查檢驗紀錄', get_health_records: '查醫藥紀錄', get_health_reminders: '查健康提醒',
-  get_leadership_framework: '查領導學習架構', get_school_assistant: '查校長助理', remember: '記住', forget: '忘記', queue_pc_task: '交給電腦處理'
+  search_library: '查參考智庫', get_school_assistant: '查校長助理', remember: '記住', forget: '忘記', queue_pc_task: '交給電腦處理'
 };
 function agentToolLabel(name) { return AGENT_TOOL_LABELS[name] || name; }
 function agentStepsLine(steps) {
