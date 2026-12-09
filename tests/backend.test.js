@@ -570,3 +570,12 @@ test('理財分開：AI 的信件工具跳過 Ybot 自己寄的信，其他信�
   assert.match(sent, /hello-friend/);
   assert.match(sent, /hello-meeting/);
 });
+
+test('Telegram 晨報不放 AI 的今日提醒，Email 晨報照舊', () => {
+  const b = loadBackend();
+  const ctx = { weather: null, bills: [], notes: [], calendar: [], gmail: [], news: {}, linked: {} };
+  const groups = { red: [], orange: [], green: [] };
+  const tg = b.run('buildTelegramBrief')(ctx, groups, '虛構的今日提醒文字', [], [], '');
+  assert.ok(!tg.includes('虛構的今日提醒文字'));
+  assert.ok(!tg.includes('💬'));
+});
