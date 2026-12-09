@@ -45,7 +45,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-12-07';
+const BACKEND_VERSION = '2026-12-10';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -1093,7 +1093,7 @@ function dailyBriefImpl() {
   } catch (err) { reportError('Telegram 晨報', err, 24); /* Email 已經寄出 */ }
 }
 
-// Telegram 版晨報：手機上掃一眼用，所以只放天氣、撞期、今明行程、🔴🟠待辦、帳單、Ybot 的話。
+// Telegram 版晨報：手機上掃一眼用，所以只放天氣、撞期、今明行程、🔴🟠待辦、帳單、健康提醒、台股一行。
 // 不放新聞與信件寄件者（太長，也不必把信件資訊送到 Telegram）。
 function buildTelegramBrief(ctx, groups, narrative, conflicts, briefEvents, stockLine) {
   const L = ['🌅 Ybot 晨報　' + tpeDateStr()];
@@ -1129,7 +1129,7 @@ function buildTelegramBrief(ctx, groups, narrative, conflicts, briefEvents, stoc
   const hrl = healthRemindersTodayLines();
   if (hrl.length) { L.push('', '🫀 今天的健康提醒：'); hrl.forEach(x => L.push('　' + x)); }
   if (stockLine) L.push('', stockLine);
-  if (narrative) L.push('', '💬 ' + String(narrative).slice(0, 300));
+  // 2026-12-10：Telegram 晨報不放 AI 的「今日提醒」那句話（使用者要求拿掉）；Email 晨報照舊。
   return L.join('\n');
 }
 
