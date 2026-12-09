@@ -45,7 +45,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-12-10';
+const BACKEND_VERSION = '2026-12-10-2';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -1789,7 +1789,7 @@ function getStockSummaryLine() {
     if (!hs.length) return '';
     const r = stockSummaryCompute(hs, getStockPrices(hs.map(h => String(h.code).trim())));
     return r.n && isFinite(r.pct) ? stockSummaryText(r) : '';
-  } catch (err) { reportError('台股持股摘要', err, 24); return ''; }
+  } catch (err) { stockQuietFail('台股持股摘要', err); return ''; }
 }
 // 手動測試：在編輯器執行，逐步回報卡在哪一步（只顯示欄位名稱與筆數，不顯示網址、密碼或數字）。
 function testStockSummary() {
@@ -2335,6 +2335,11 @@ function stockDetailCompute(hs, quotes, todayYmd) {
     items: items
   };
 }
+// 2026-12-10：台股報價（證交所）抓不到時不再推 Telegram／Email「後台異常」（使用者嫌一直跳）。
+// 只寫進執行記錄（console），晨報與台股指令照常，只是那一行會空白。
+function stockQuietFail(name, err) {
+  try { console.warn(name + ' 失敗（不通知）：' + scrubError((err && err.message) || err)); } catch (e) { /* 忽略 */ }
+}
 function getStockDetail(noCache) {
   try {
     const cache = CacheService.getScriptCache();
@@ -2347,7 +2352,7 @@ function getStockDetail(noCache) {
     out.at = now.toISOString();
     cache.put('stockDetail_v1', JSON.stringify(out), 300);
     return out;
-  } catch (err) { reportError('台股明細', err, 24); return null; }
+  } catch (err) { stockQuietFail('台股明細', err); return null; }
 }
 function pctStr(v) { return (v >= 0 ? '+' : '') + Number(v).toFixed(1) + '%'; }
 function stockOneLine(s) {
