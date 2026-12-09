@@ -579,3 +579,12 @@ test('Telegram 晨報不放 AI 的今日提醒，Email 晨報照舊', () => {
   assert.ok(!tg.includes('虛構的今日提醒文字'));
   assert.ok(!tg.includes('💬'));
 });
+
+test('台股報價抓不到時不再推「後台異常」通知（晨報與台股指令照常）', () => {
+  const b = loadBackend();
+  b.g.getStockHoldings = () => [{ code: '9999', qty: 1000, cost: 10 }];   // 虛構持股；報價網址在假環境裡一律失敗
+  assert.strictEqual(b.run('getStockDetail')(true), null);
+  assert.strictEqual(b.run('getStockSummaryLine')(), '');
+  assert.ok(!JSON.stringify(b.telegram).includes('後台異常'));
+  assert.deepStrictEqual(b.telegram, []);
+});
