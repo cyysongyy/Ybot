@@ -235,6 +235,27 @@ def main():
         assert '不診斷' in fd['health'] and '虛構的私人筆記' not in fd['all']
         print('pass 總入口三個 Agent')
 
+        # 首頁資料每天 5:00 更新一次：只有上次更新早於最近一次 5:00 才算到期
+        r = page.evaluate("""() => {
+            state.gasUrl = 'https://script.google.com/macros/s/fake/exec';
+            const L = (d, h, m) => new Date(2026, 11, d, h, m || 0);
+            const due = (at, now) => { state.context = { notes: [] }; state.contextAt = at ? at.toISOString() : null; return ctxDue(now); };
+            const out = {
+              none: (state.context = null, state.contextAt = null, ctxDue(L(10, 8))),
+              sameDay: due(L(10, 5, 1), L(10, 20)),
+              beforeFive: due(L(10, 4), L(10, 4, 30)),
+              crossFive: due(L(10, 4), L(10, 5, 1)),
+              yesterday: due(L(9, 20), L(10, 5, 30)),
+              badDate: (state.context = { notes: [] }, state.contextAt = 'xx', ctxDue(L(10, 8)))
+            };
+            state.gasUrl = '';
+            out.noGas = due(L(9, 1), L(10, 8));
+            return out;
+        }""")
+        assert r == {'none': True, 'sameDay': False, 'beforeFive': False, 'crossFive': True,
+                     'yesterday': True, 'badDate': True, 'noGas': False}, r
+        print('pass 首頁資料每天 5:00 更新')
+
         assert not errors, errors
         print('app tests passed')
         browser.close()

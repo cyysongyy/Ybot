@@ -1973,8 +1973,11 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2026-12-10-2';
+const APP_VERSION='2026-12-10-3';
 const CHANGELOG=[
+  {v:'2026-12-10-3',d:'12/10',items:[
+    '首頁的行事曆、天氣、信件、新聞等資料，改成每天早上 5:00 之後更新一次（不再每 15 分鐘自動更新）。5:00 之後第一次打開 Ybot 就會自動更新；想馬上看最新的，按首頁的 🔄。你在 Ybot 裡新增、完成待辦或行事曆時，還是會立刻更新。'
+  ]},
   {v:'2026-12-10-2',d:'12/10',items:[
     'Telegram 不會再跳「⚠️ Ybot 後台異常：台股明細」那種通知了（股價抓不到時只靜靜略過，晨報和「台股」指令照常）。要更新 Ybot 後台：設定頁會出現「後台不是最新版」，按「📋 複製最新後台程式」貼進 Apps Script 後重新部署。'
   ]},
@@ -4470,6 +4473,22 @@ function renderMemGame(){
 }
 
 // ── 雲端上下文（Gmail／日曆／其他系統）────
+// 2026-12-10：首頁資料改成每天 5:00 更新一次。「到期」＝上次更新早於最近一次的 5:00（本機時間）。
+// 開 App、切回 App、頁面開著跨過 5:00 都會自動更新；更新失敗就一直算到期，下一輪再試。手動 🔄 不受限制。
+const CTX_REFRESH_HOUR=5;
+function ctxBoundary(now){
+  const b=new Date(now);b.setHours(CTX_REFRESH_HOUR,0,0,0);
+  if(now<b)b.setDate(b.getDate()-1);
+  return b;
+}
+function ctxDue(now){
+  now=now||new Date();
+  if(!state.gasUrl)return false;
+  if(!state.context||!state.contextAt)return true;
+  const at=new Date(state.contextAt);
+  return isNaN(at)||at<ctxBoundary(now);
+}
+function autoRefreshContext(){if(ctxDue())refreshContext();}
 async function refreshContext(){
   if(!state.gasUrl){document.getElementById('ctxStatus').textContent='尚未設定雲端後台（設定 → 雲端後台）';return;}
   document.getElementById('ctxStatus').textContent='更新中…';
@@ -7242,7 +7261,7 @@ renderLinkChips();
 initCountdownUI();
 if(state.context)showCtxStatus();
 renderOverview();
-if(state.gasUrl)refreshContext();
+autoRefreshContext();   // 每天 5:00 之後第一次開才抓；其餘用手上的快取
 tryAutoLocate();
 // 課表快取在背景補齊，抓完就寫進 localStorage，下一次對話就讀得到。
 if(state.useAppsData){refreshTimetableCache();refreshCoachCache();}
@@ -7269,11 +7288,12 @@ qaAutoSync();   // 問答庫在背景跟雲端對齊，不必手動按
 window.addEventListener('online',()=>{
   qrFlushQueue();qaAutoSync();
   // 離線時那句錯誤會一直掛在畫面上，回到線上自己重抓一次比較不會讓人以為壞掉了。
-  if(state.gasUrl)refreshContext();
+  autoRefreshContext();
 });
-// 頁面開著不動也會定期背景重新整理雲端資料（天氣／新聞／行程等），
-// 不用手動按「重新整理資料」或重新整理整個頁面才看得到最新內容。
-setInterval(()=>{if(state.gasUrl)refreshContext();},15*60000);
+// 資料每天 5:00 更新一次（見 ctxDue）：頁面開著跨過 5:00、或從背景切回來，都會補更新；
+// 這裡只是每 5 分鐘檢查「到期了沒」，沒到期不會連線。
+setInterval(autoRefreshContext,5*60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)autoRefreshContext();});
 // Micro-politics 事件記錄同樣定期背景重抓，事件通常是上課時間陸續發生的。
 setInterval(()=>{if(state.useMicroPolitics&&mpAuthUser)refreshMicroPoliticsEvents();},15*60000);
 // 主動通知：每分鐘檢查一次到點提醒／重要信件，重新整理完雲端資料後也立刻檢查一次。
