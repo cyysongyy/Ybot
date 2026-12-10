@@ -256,6 +256,19 @@ def main():
                      'yesterday': True, 'badDate': True, 'noGas': False}, r
         print('pass 首頁資料每天 5:00 更新')
 
+        # 行事曆輕量更新：沒到 5:00 的全量更新時，也會用 calendar 動作補上臨時加的行程
+        r = page.evaluate("""async () => {
+            state.gasUrl = 'https://script.google.com/macros/s/fake/exec';
+            state.context = { calendar: [], notes: [] };
+            state.contextAt = new Date().toISOString();
+            const real = gasGet, asked = [];
+            gasGet = async (a) => { asked.push(a); return { json: async () => ({ ok: true, calendar: [{ title: '虛構臨時行程', start: new Date().toISOString(), end: new Date().toISOString(), allDay: false }] }) }; };
+            try { autoRefreshContext(); await new Promise(r => setTimeout(r, 200)); } finally { gasGet = real; }
+            return { asked, title: state.context.calendar[0] && state.context.calendar[0].title };
+        }""")
+        assert r == {'asked': ['calendar'], 'title': '虛構臨時行程'}, r
+        print('pass 行事曆輕量更新')
+
         assert not errors, errors
         print('app tests passed')
         browser.close()

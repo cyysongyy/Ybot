@@ -588,3 +588,14 @@ test('台股報價抓不到時不再推「後台異常」通知（晨報與台�
   assert.ok(!JSON.stringify(b.telegram).includes('後台異常'));
   assert.deepStrictEqual(b.telegram, []);
 });
+
+test('行事曆輕量更新：read calendar 只回行事曆，不抓其他資料', () => {
+  const b = loadBackend();
+  const ev = (title) => ({ getId: () => title, getTitle: () => title, getStartTime: () => new Date(Date.now() + 3600000),
+    getEndTime: () => new Date(Date.now() + 7200000), isAllDayEvent: () => false });
+  b.g.CalendarApp = { getAllCalendars: () => [{ getName: () => '虛構日曆', getEvents: () => [ev('虛構臨時會議')] }] };
+  const r = b.post({ action: 'read', get: 'calendar' });
+  assert.strictEqual(r.ok, true);
+  assert.deepStrictEqual(r.calendar.map(e => e.title), ['虛構臨時會議']);
+  assert.ok(!('notes' in r) && !('gmail' in r) && !('news' in r));
+});

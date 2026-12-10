@@ -45,7 +45,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-12-10-2';
+const BACKEND_VERSION = '2026-12-10-3';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -282,6 +282,10 @@ function doGet(e) {
   }
   if (action === 'context') {
     return jsonResp({ ok: true, context: buildContext() });
+  }
+  if (action === 'calendar') {
+    // 2026-12-10：只重抓行事曆（首頁資料改成每天 5:00 更新後，臨時加的行程靠這個很快補上）
+    return jsonResp({ ok: true, calendar: getCalendarDigest() });
   }
   if (action === 'pcPending') {
     if (!getApiToken()) return jsonResp({ ok: false, error: '需要通關密語' });

@@ -1973,8 +1973,11 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2026-12-10-3';
+const APP_VERSION='2026-12-10-4';
 const CHANGELOG=[
+  {v:'2026-12-10-4',d:'12/10',items:[
+    '臨時加進 Google 行事曆的行程，現在打開或切回 Ybot 就會很快出現在首頁（不用等隔天 5:00，也不用按 🔄）。要更新 Ybot 後台：設定頁會出現「後台不是最新版」，按「📋 複製最新後台程式」貼進 Apps Script 後重新部署；沒更新後台的話，還是要按 🔄 才看得到。'
+  ]},
   {v:'2026-12-10-3',d:'12/10',items:[
     '首頁的行事曆、天氣、信件、新聞等資料，改成每天早上 5:00 之後更新一次（不再每 15 分鐘自動更新）。5:00 之後第一次打開 Ybot 就會自動更新；想馬上看最新的，按首頁的 🔄。你在 Ybot 裡新增、完成待辦或行事曆時，還是會立刻更新。'
   ]},
@@ -4488,7 +4491,21 @@ function ctxDue(now){
   const at=new Date(state.contextAt);
   return isNaN(at)||at<ctxBoundary(now);
 }
-function autoRefreshContext(){if(ctxDue())refreshContext();}
+function autoRefreshContext(){if(ctxDue())refreshContext();else refreshCalendarQuick();}
+// 只重抓行事曆（輕量）：開 App、切回來、頁面開著每 5 分鐘，且距上次超過 2 分鐘才連線。
+// 舊版後台不認得這個動作就靜靜略過（那時要按 🔄）。
+let calQuickAt=0,calQuickBusy=false;
+async function refreshCalendarQuick(){
+  if(!state.gasUrl||!state.context||calQuickBusy||Date.now()-calQuickAt<120000)return;
+  calQuickBusy=true;calQuickAt=Date.now();
+  try{
+    const d=await (await gasGet('calendar')).json();
+    if(d&&d.ok&&Array.isArray(d.calendar)&&state.context){
+      state.context.calendar=d.calendar;save();renderOverview();
+    }
+  }catch(e){/* 只是補強，失敗不打擾 */}
+  finally{calQuickBusy=false;}
+}
 async function refreshContext(){
   if(!state.gasUrl){document.getElementById('ctxStatus').textContent='尚未設定雲端後台（設定 → 雲端後台）';return;}
   document.getElementById('ctxStatus').textContent='更新中…';
