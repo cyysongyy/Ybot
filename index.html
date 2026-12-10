@@ -1673,6 +1673,74 @@ function toggleHomeSection(key){
   save();
   renderOverview();
 }
+// ── 🫀 健康卡：只放「檢驗不合格」的一項，其他不合格的輪流播放 ──
+// 參考範圍跟 LifeSpan 健康 App 的 LAB_REF 同一套：wl／wh＝正常範圍的下限／上限，hl／hh＝再外一階，cl／ch＝嚴重。
+// 沒有範圍的項目（體重、身高、腰圍）不判斷。資料是後台回傳的「每項最新一筆」（linked.health.labs）。
+const HLT_LAB_REF={
+  sbp:{wl:90,wh:119,hh:139,ch:179}, dbp:{wl:60,wh:79,hh:89,ch:119}, hr:{wl:50,wh:100,hl:41,hh:130,cl:41,ch:130},
+  glucose:{wl:70,wh:99,hl:60,hh:125,cl:45,ch:249}, hba1c:{wh:5.6,hh:6.4,ch:9.9},
+  chol:{wh:199,hh:239,ch:319}, tg:{wh:149,hh:199,ch:499}, hdl:{wl:40,hl:30,cl:20}, ldl:{wh:129,hh:159,ch:189},
+  bun:{wl:7,wh:20,hh:39,ch:79}, cr:{wh:1.19,hh:1.49,ch:2.99}, egfr:{wl:60,hl:30,cl:15}, ua:{wh:6.9,hh:8.9,ch:11.9},
+  na:{wl:135,wh:145,hl:125,hh:155,cl:120,ch:160}, k:{wl:3.5,wh:5.1,hl:3,hh:6,cl:2.5,ch:6.5}, cl:{wl:98,wh:107,hl:90,hh:115},
+  ca:{wl:8.5,wh:10.5,hl:7.5,hh:12,cl:6,ch:14}, phos:{wl:2.5,wh:4.5,hl:1.5,hh:6}, mg:{wl:1.7,wh:2.4,hl:1.2,hh:3},
+  ast:{wh:39,hh:119,ch:299}, alt:{wh:39,hh:119,ch:299}, ggt:{wh:49,hh:199,ch:599}, alp:{wl:40,wh:130,hh:300},
+  tbil:{wh:1.19,hh:2.9,ch:11.9}, dbil:{wh:0.3,hh:0.5}, tp:{wl:6,wh:8.3,hl:5,hh:9}, alb:{wl:3.5,wh:5.5,hl:2.8,cl:2}, glob:{wl:2,wh:3.5,hl:1.5,hh:4.5},
+  wbc:{wl:4,wh:11,hl:2.5,hh:15,cl:1.5,ch:30}, rbc:{wl:4,wh:5.9,hl:3.5,hh:6.5,cl:2.5}, hb:{wl:12,wh:17,hl:10,hh:18.5,cl:7}, hct:{wl:36,wh:53,hl:30,hh:56,cl:24},
+  mcv:{wl:80,wh:100,hl:70,hh:110}, mch:{wl:27,wh:33,hl:24,hh:36}, mchc:{wl:32,wh:36,hl:28,hh:38}, rdw:{wh:14.5,hh:18}, plt:{wl:150,wh:400,hl:50,hh:600,cl:20,ch:1000},
+  neut:{wl:40,wh:75,hl:20,hh:90}, lymph:{wl:20,wh:45,hl:10,hh:60}, mono:{wl:2,wh:10,hh:20}, eos:{wh:6,hh:15}, baso:{wh:2,hh:5},
+  tsh:{wl:0.4,wh:4,hl:0.1,hh:10,cl:0.05,ch:20}, ft4:{wl:0.8,wh:1.8,hl:0.4,hh:3}, t4:{wl:4.5,wh:12,hl:2,hh:16}, t3:{wl:80,wh:200,hl:40,hh:280},
+  crp:{wh:4.9,hh:9.9,ch:99}, afp:{wh:20,hh:100}, cea:{wh:5,hh:10}, psa:{wh:4,hh:10}
+};
+const HLT_LAB_NAME={
+  sbp:'收縮壓',dbp:'舒張壓',hr:'心率',glucose:'空腹血糖',hba1c:'糖化血色素',chol:'總膽固醇',tg:'三酸甘油酯',hdl:'HDL',ldl:'LDL',
+  bun:'尿素氮 BUN',cr:'肌酸酐 Cr',egfr:'腎絲球過濾率 eGFR',ua:'尿酸 UA',na:'鈉 Na',k:'鉀 K',cl:'氯 Cl',ca:'鈣 Ca',phos:'磷 P',mg:'鎂 Mg',
+  ast:'GOT/AST',alt:'GPT/ALT',ggt:'γ-GT',alp:'鹼性磷酸酶 ALP',tbil:'總膽紅素',dbil:'直接膽紅素',tp:'總蛋白',alb:'白蛋白',glob:'球蛋白',
+  wbc:'白血球 WBC',rbc:'紅血球 RBC',hb:'血紅素 Hb',hct:'血比容 Hct',mcv:'MCV',mch:'MCH',mchc:'MCHC',rdw:'RDW',plt:'血小板 PLT',
+  neut:'嗜中性球',lymph:'淋巴球',mono:'單核球',eos:'嗜酸性球',baso:'嗜鹼性球',tsh:'甲狀腺 TSH',ft4:'游離 T4',t4:'T4',t3:'T3',
+  crp:'C反應蛋白 CRP',afp:'甲型胎兒蛋白 AFP',cea:'癌胚抗原 CEA',psa:'攝護腺 PSA'
+};
+// 回傳 null＝正常或沒有參考範圍；否則 {lvl:1|2|3, dir:'偏高'|'偏低'}（3＝嚴重）
+function hltLabFlag(k,v){
+  const r=HLT_LAB_REF[k],n=Number(v);
+  if(!r||v===''||v===null||isNaN(n))return null;
+  const lo=x=>x==null?-Infinity:x, hi=x=>x==null?Infinity:x;
+  let lvl=0;
+  if(n<lo(r.cl)||n>hi(r.ch))lvl=3;
+  else if(n<lo(r.hl)||n>hi(r.hh))lvl=2;
+  else if(n<lo(r.wl)||n>hi(r.wh))lvl=1;
+  if(!lvl)return null;
+  return {lvl:lvl,dir:(r.wl!=null&&n<r.wl)?'偏低':'偏高'};
+}
+// 不合格的項目，嚴重的排前面
+function hltBadLabs(labs){
+  const out=[];
+  Object.keys(HLT_LAB_REF).forEach(k=>{
+    const x=labs&&labs[k]; if(!x)return;
+    const f=hltLabFlag(k,x.v); if(!f)return;
+    out.push({k:k,name:HLT_LAB_NAME[k]||k,v:x.v,unit:x.unit||'',date:x.date||'',lvl:f.lvl,dir:f.dir});
+  });
+  return out.sort((a,b)=>b.lvl-a.lvl);
+}
+let hltLabList=[],hltLabIdx=0,hltLabTimer=null;
+function hltLabInner(it,i,n){
+  const t=new Date(it.date).getTime();
+  const age=isNaN(t)?null:Math.floor((Date.now()-t)/86400000);
+  const sub=[it.dir+(it.lvl>=3?'（嚴重）':''),age===null?'':(age<=0?'今天':age+' 天前')].filter(Boolean).join('・')+(n>1?'　'+(i+1)+'/'+n:'');
+  return `・🧪 ${esc(it.name)} <b style="color:var(--bad);">${esc(it.v)}</b>${it.unit?' '+esc(it.unit):''}　<span class="ovSub">${esc(sub)}</span>`;
+}
+// 點一下換下一項；畫面上有這一行時每 4 秒自動換
+function hltLabTick(step){
+  const el=document.getElementById('hltLabLine'),n=hltLabList.length;
+  if(!el||!n)return;
+  hltLabIdx=(hltLabIdx+(step||0))%n;
+  el.innerHTML=hltLabInner(hltLabList[hltLabIdx],hltLabIdx,n);
+}
+function hltLabBody(bad){
+  if(!bad.length)return `<div class="ovItem">・🧪 最新檢驗項目都在正常範圍</div>`;
+  hltLabList=bad; hltLabIdx=hltLabIdx%bad.length;
+  if(bad.length>1&&!hltLabTimer)hltLabTimer=setInterval(()=>{if(!document.hidden)hltLabTick(1);},4000);
+  return `<div class="ovItem" id="hltLabLine" onclick="hltLabTick(1)" style="cursor:pointer;">${hltLabInner(bad[hltLabIdx],hltLabIdx,bad.length)}</div>`;
+}
 function healthHomeHtml(c){
   try{
     const hl=c&&c.linked&&c.linked.health;
@@ -1680,13 +1748,15 @@ function healthHomeHtml(c){
     const t=new Date(hl.date).getTime();
     const age=isNaN(t)?null:Math.floor((Date.now()-t)/86400000);
     const open=!state.healthCollapsed;
-    return `<div class="ovSection" id="ovSectionHealth">`+homeToggleHead('healthCollapsed','warn','🫀','健康','我最近的健康狀況如何？該注意什麼？')
-      +(open?`<div class="ovItem">・健康分 <b>${esc(hl.score)}</b>　生理年齡 <b>${esc(hl.bio)}</b>${age===null?'':`　<span class="ovSub">（${age<=0?'今天':age+' 天前'}記錄）</span>`}</div>`
-      +(age!==null&&age>=7?`<div class="ovItem" style="color:var(--bad);">・已經 ${age} 天沒有更新健康數據</div>`:'')
-      :'')
-      +`</div>`;
+    // 有檢驗資料就只顯示「不合格」的那一項（輪流）；後台還沒回傳檢驗資料時，退回原本的健康分／生理年齡
+    const hasLabs=hl.labs&&Object.keys(hl.labs).length>0;
+    const body=!open?'':hasLabs?hltLabBody(hltBadLabs(hl.labs))
+      :`<div class="ovItem">・健康分 <b>${esc(hl.score)}</b>　生理年齡 <b>${esc(hl.bio)}</b>${age===null?'':`　<span class="ovSub">（${age<=0?'今天':age+' 天前'}記錄）</span>`}</div>`
+        +(age!==null&&age>=7?`<div class="ovItem" style="color:var(--bad);">・已經 ${age} 天沒有更新健康數據</div>`:'');
+    return `<div class="ovSection" id="ovSectionHealth">`+homeToggleHead('healthCollapsed','warn','🫀','健康','我最近的健康狀況如何？該注意什麼？')+body+`</div>`;
   }catch(e){return '';}
 }
+
 // ── 🦶 復健（讀 foot-lift 的練習紀錄）──────────
 // foot-lift 每練完一項，就寫一筆到同網域的 IndexedDB（recoveryTrackerDB／exerciseLogs）。
 // 它的 date 欄位是 UTC 日期，台灣清晨練的會被算成前一天，所以以 id 開頭的時間戳為準，
@@ -1973,8 +2043,11 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2026-12-10-4';
+const APP_VERSION='2026-12-10-5';
 const CHANGELOG=[
+  {v:'2026-12-10-5',d:'12/10',items:[
+    '首頁「🫀 健康」卡片改成只顯示檢驗不合格的項目（例如：糖化血色素 6.2 %），一次一項，每 4 秒換下一項，點一下也可以換。檢驗都正常時會寫「最新檢驗項目都在正常範圍」。需要健康後台有上傳檢驗資料；沒有的話還是顯示健康分與生理年齡。'
+  ]},
   {v:'2026-12-10-4',d:'12/10',items:[
     '臨時加進 Google 行事曆的行程，現在打開或切回 Ybot 就會很快出現在首頁（不用等隔天 5:00，也不用按 🔄）。要更新 Ybot 後台：設定頁會出現「後台不是最新版」，按「📋 複製最新後台程式」貼進 Apps Script 後重新部署；沒更新後台的話，還是要按 🔄 才看得到。'
   ]},
