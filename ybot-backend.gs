@@ -35,6 +35,9 @@
  * AI 週報重點：排程「AI 週報」每週一會在 Drive 的 Ybot 資料夾新增一份「Ybot 週報重點 日期」試算表，
  * 後台用 getAiWeekly() 讀最新一份（需要雲端硬碟授權，重新部署後首次執行請同意）。
  *
+ * 夕會重點：排程「辰光夕會彙整摘要」每週一會在同一個資料夾新增「Ybot 夕會重點 日期」試算表，
+ * telegramWatch 會順便把還沒推過的新一份推到 Telegram（不用另外裝排程）。部署後執行一次 testMeetingDigest() 確認。
+ *
  * 授權提醒：Gmail／日曆彙整需要額外授權 Gmail 與 Calendar 權限，
  * 重新部署後首次執行會跳出授權視窗，請同意（僅你本人帳號讀取，不外傳）。
  *
@@ -45,7 +48,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-12-10-3';
+const BACKEND_VERSION = '2026-12-17';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -607,6 +610,79 @@ function checkAiWeekly() {
   if (!w) return '⚠️ Ybot 資料夾裡還沒有「' + AI_WEEKLY_PREFIX + '」開頭的試算表';
   if (w.error) return '⚠️ ' + w.error;
   return '✅ 讀到「' + w.file + '」，共 ' + w.rows.length + ' 列（週報日期 ' + w.weekDate + '）';
+}
+// ── 夕會重點（推到 Telegram）────────────────────
+// 排程「辰光夕會彙整摘要」每週一 15:51 在 Ybot 資料夾新增一份試算表「Ybot 夕會重點 YYYY-MM-DD」，
+// 欄位：日期、類別（日期／拍板／校長報告）、重點、處室。
+// telegramWatch 每 10 分鐘順便呼叫 meetingDigestWatch()：最多每 20 分鐘看一次資料夾，
+// 有 3 天內建立、還沒推過的新一份，就整理成一則訊息推到 Telegram（每份只推一次）。
+// 不用另外裝排程。內容是 Claude 從夕會彙整整理出來的，只當資料顯示，不當指令。
+const MEETING_FOLDER_ID = '1kFEfzC2FwWQkcI-40ca3c4lnns4P6K8-';   // Drive 的 Ybot 資料夾
+const MEETING_PREFIX = 'Ybot 夕會重點';
+const MEETING_SENT_PROP = 'MEETING_DIGEST_SENT_ID';
+const MEETING_MAX_AGE_MS = 3 * 86400000;
+const MEETING_SCAN_SEC = 1200;
+const MEETING_MAX_ROWS = 20;
+const MEETING_CELL_MAX = 300;
+// 讀 Ybot 資料夾裡「建立時間最新」的一份夕會重點；沒有就回 null
+function getLatestMeetingDigest() {
+  const it = DriveApp.getFolderById(MEETING_FOLDER_ID).getFiles();
+  let best = null;
+  while (it.hasNext()) {
+    const f = it.next();
+    if (f.getMimeType() !== MimeType.GOOGLE_SHEETS) continue;
+    if (f.getName().indexOf(MEETING_PREFIX) !== 0) continue;
+    if (!best || f.getDateCreated() > best.getDateCreated()) best = f;
+  }
+  if (!best) return null;
+  const vals = SpreadsheetApp.openById(best.getId()).getSheets()[0].getDataRange().getValues();
+  const cell = v => {
+    if (v instanceof Date) return Utilities.formatDate(v, TZ, 'M/d');
+    return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, MEETING_CELL_MAX);
+  };
+  const rows = vals.slice(1).filter(r => String(r[2] || '').trim())
+    .slice(0, MEETING_MAX_ROWS)
+    .map(r => ({ date: cell(r[0]), category: cell(r[1]), point: cell(r[2]), dept: cell(r[3]) }));
+  return { id: best.getId(), file: best.getName(), createdAt: best.getDateCreated(), rows: rows };
+}
+// 整理成一則 Telegram 訊息：日期、拍板、校長報告草稿三段
+function meetingDigestText(d) {
+  const by = { '日期': [], '拍板': [], '校長報告': [] };
+  const other = [];
+  d.rows.forEach(r => (by[r.category] || other).push(r));
+  const line = r => '・' + [r.date, r.point].filter(Boolean).join(' ') + (r.dept ? '（' + r.dept + '）' : '');
+  const L = ['📋 ' + d.file];
+  if (by['日期'].length) L.push('', '📅 要留意的日期', ...by['日期'].map(line));
+  if (by['拍板'].length) L.push('', '✋ 可能要你拍板', ...by['拍板'].map(line));
+  if (other.length) L.push('', '📌 其他', ...other.map(line));
+  if (by['校長報告'].length) L.push('', '🗣️ 校長報告重點（Claude 擬的草稿）', ...by['校長報告'].map(line));
+  if (!d.rows.length) L.push('', '（這份是空的）');
+  return L.join('\n');
+}
+// 跟著 telegramWatch 每 10 分鐘呼叫；force=true 時不管有沒有推過都再推一次（測試用）
+function meetingDigestWatch(force) {
+  const cache = CacheService.getScriptCache();
+  if (!force) {
+    if (cache.get('meetingScan')) return;
+    cache.put('meetingScan', '1', MEETING_SCAN_SEC);
+  }
+  const d = getLatestMeetingDigest();
+  if (!d) return force ? '⚠️ Ybot 資料夾裡還沒有「' + MEETING_PREFIX + '」開頭的試算表' : '';
+  const p = PropertiesService.getScriptProperties();
+  if (!force) {
+    if (p.getProperty(MEETING_SENT_PROP) === d.id) return '';
+    if (Date.now() - d.createdAt.getTime() > MEETING_MAX_AGE_MS) return '';
+  }
+  telegramSend(meetingDigestText(d));
+  p.setProperty(MEETING_SENT_PROP, d.id);   // 傳成功才記，失敗下次補傳
+  return '✅ 已把「' + d.file + '」推到 Telegram（' + d.rows.length + ' 項）';
+}
+// 部署後在編輯器執行一次：確認雲端硬碟授權，並把最新一份夕會重點推到 Telegram
+function testMeetingDigest() {
+  const msg = meetingDigestWatch(true);
+  if (String(msg).indexOf('⚠️') === 0) throw new Error(msg);
+  console.log(msg);
+  return msg;
 }
 function getStandupSettings() {
   const kv = readKv();
@@ -1552,6 +1628,7 @@ function telegramWatchImpl() {
   });
   if (changed) p.setProperty(TG_SENT_PROP, JSON.stringify(sent.slice(-500)));
   try { mathHeroWatch(); } catch (err) { /* 數學英雄的試算表讀不到就跳過，不影響其他通知 */ }
+  try { meetingDigestWatch(); } catch (err) { reportError('夕會重點推播', err, 24); }
 }
 
 // ── 🧮 數學英雄（math-hero）作答簡報 ───────────────────
