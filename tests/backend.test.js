@@ -599,3 +599,65 @@ test('行事曆輕量更新：read calendar 只回行事曆，不抓其他資料
   assert.deepStrictEqual(r.calendar.map(e => e.title), ['虛構臨時會議']);
   assert.ok(!('notes' in r) && !('gmail' in r) && !('news' in r));
 });
+
+// ── 週四品格圍圈輪值（只用虛構姓名）──
+const SEL_PAGE = `<span>下午 3:00–3:20　A組：操場　B組：圖書室</span>
+<div>A組・1.3.5年級</div><div>B組・2.4.6年級</div>
+<script>
+const SEL_ROTATION = [
+  { week:1, date:'2030/1/3',  theme:'感恩', A:'甲老師', B:'乙老師' },
+  { week:2, date:'2030/1/10', theme:'熱情', A:'丙老師', B:'丁老師' },
+];
+</script>`;
+// 讓假的 formatDate 真的照台北時間吐出 yyyy/M/d、u（星期，週一=1）、H
+function withTpeClock(b, iso, page = SEL_PAGE) {
+  const real = Date;
+  const fixed = new real(iso).getTime();
+  b.g.Date = class extends real { constructor(...a) { super(...(a.length ? a : [fixed])); } static now() { return fixed; } };
+  b.g.Utilities.formatDate = (d, tz, pat) => {
+    const t = new real(d.getTime() + 8 * 3600000);
+    const map = { 'yyyy/M/d': `${t.getUTCFullYear()}/${t.getUTCMonth() + 1}/${t.getUTCDate()}`,
+      u: String(t.getUTCDay() || 7), H: String(t.getUTCHours()) };
+    return map[pat] !== undefined ? map[pat] : t.toISOString();
+  };
+  const fetch = b.g.UrlFetchApp.fetch;
+  b.g.UrlFetchApp.fetch = (url, o) => url.includes('CK-SCHADMIN')
+    ? (page === null ? (() => { throw new Error('offline'); })()
+      : { getResponseCode: () => 200, getContentText: () => page })
+    : fetch(url, o);
+  b.run('Date = this.Date');
+}
+const selSent = b => b.telegram.filter(t => t.body.text.includes('圍圈輪值'));
+
+test('圍圈輪值：週四 8 點後推一次本週與下週，同一天不重推', () => {
+  const b = loadBackend();
+  withTpeClock(b, '2030-01-03T00:05:00Z');   // 台北 1/3（四）08:05
+  b.run('selRotationWatch()');
+  b.run('selRotationWatch()');
+  const s = selSent(b);
+  assert.strictEqual(s.length, 1);
+  const text = s[0].body.text;
+  assert.match(text, /今天 1\/3（四）第1週/);
+  assert.match(text, /感恩/);
+  assert.match(text, /A組 1\.3\.5年級（操場）：甲老師/);
+  assert.match(text, /B組 2\.4\.6年級（圖書室）：乙老師/);
+  assert.match(text, /下週 1\/10（熱情）：A組 丙老師、B組 丁老師/);
+});
+
+test('圍圈輪值：8 點前、不是週四、名單上沒有今天都不推', () => {
+  for (const iso of ['2030-01-02T23:30:00Z', '2030-01-04T01:00:00Z', '2030-01-17T01:00:00Z']) {
+    const b = loadBackend();
+    withTpeClock(b, iso);
+    b.run('selRotationWatch()');
+    assert.strictEqual(selSent(b).length, 0, iso);
+  }
+});
+
+test('圍圈輪值：校務系統網頁抓不到時用上次存的名單', () => {
+  const b = loadBackend();
+  withTpeClock(b, '2030-01-03T00:05:00Z');
+  b.run('getSelRotation()');               // 先成功抓一次，存起來
+  withTpeClock(b, '2030-01-10T00:05:00Z', null);
+  b.run('selRotationWatch()');
+  assert.match(selSent(b)[0].body.text, /今天 1\/10（四）第2週/);
+});

@@ -38,6 +38,9 @@
  * 夕會重點：排程「辰光夕會彙整摘要」每週一會在同一個資料夾新增「Ybot 夕會重點 日期」試算表，
  * telegramWatch 會順便把還沒推過的新一份推到 Telegram（不用另外裝排程）。部署後執行一次 testMeetingDigest() 確認。
  *
+ * 週四品格圍圈輪值：每週四 08:00 之後，telegramWatch 會從校務管理系統網頁抓輪值表，
+ * 把本週與下週的輪值推到 Telegram（不用另外裝排程）。部署後執行一次 testSelRotation() 確認。
+ *
  * 授權提醒：Gmail／日曆彙整需要額外授權 Gmail 與 Calendar 權限，
  * 重新部署後首次執行會跳出授權視窗，請同意（僅你本人帳號讀取，不外傳）。
  *
@@ -48,7 +51,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-12-17';
+const BACKEND_VERSION = '2026-12-17-2';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -680,6 +683,110 @@ function meetingDigestWatch(force) {
 // 部署後在編輯器執行一次：確認雲端硬碟授權，並把最新一份夕會重點推到 Telegram
 function testMeetingDigest() {
   const msg = meetingDigestWatch(true);
+  if (String(msg).indexOf('⚠️') === 0) throw new Error(msg);
+  console.log(msg);
+  return msg;
+}
+// ── 週四品格圍圈輪值（推到 Telegram）────────────────
+// 名單寫死在校務管理系統（CK-SCHADMIN）的原始碼裡（const SEL_ROTATION），跟手機端一樣
+// 直接抓那個網頁、用正規表達式把陣列挖出來（不用 eval：那是別的網頁回傳的文字）。
+// telegramWatch 每 10 分鐘順便呼叫 selRotationWatch()：台北時間週四 08:00 之後、
+// 當天名單上有這一週，就推一則「本週＋下週」的輪值到 Telegram，每週只推一次。不用另外裝排程。
+// 網頁抓不到時用上一次成功抓到的名單（存在指令碼屬性），名單上沒有今天就不推（放假或學期結束）。
+const SEL_ROTATION_URL = 'https://cyysongyy.github.io/CK-SCHADMIN/';
+const SEL_ROT_CACHE_PROP = 'SEL_ROTATION_CACHE';
+const SEL_ROT_SENT_PROP = 'SEL_ROTATION_SENT_DATE';
+const SEL_ROT_HOUR = 8;
+// 2026/9/10、2026-09-10 都轉成 2026/9/10，才能跟 tpeDateStr() 比
+function selRotDateKey(s) {
+  const m = String(s || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+  return m ? Number(m[1]) + '/' + Number(m[2]) + '/' + Number(m[3]) : '';
+}
+// 逐列把 {week:2, date:'2026/9/10', theme:'堅毅', A:'…', B:'…'} 拆成物件；不假設欄位順序
+function parseSelRotationRows(text) {
+  const m = String(text || '').match(/const\s+SEL_ROTATION\s*=\s*(\[[\s\S]*?\n\s*\]);/);
+  if (!m) return [];
+  const out = [];
+  (m[1].match(/\{[^{}]*\}/g) || []).forEach(chunk => {
+    const o = {};
+    const kv = /(\w+)\s*:\s*(?:'([^']*)'|"([^"]*)"|(\d+))/g;
+    let f;
+    while ((f = kv.exec(chunk))) o[f[1]] = f[2] !== undefined ? f[2] : (f[3] !== undefined ? f[3] : Number(f[4]));
+    o.key = selRotDateKey(o.date);
+    if (o.key && (o.A || o.B)) out.push(o);
+  });
+  const t = k => { const p = k.split('/').map(Number); return p[0] * 10000 + p[1] * 100 + p[2]; };
+  return out.sort((a, b) => t(a.key) - t(b.key));
+}
+// 時間、地點、年級寫在頁面文字裡，一起抓；場地改了不用改 Ybot。抓不到就用目前的預設。
+function parseSelRotationMeta(text) {
+  const s = String(text || '');
+  const g = (re, d) => { const m = s.match(re); return m ? m[1].trim() : d; };
+  return {
+    when: g(/(下午\s*\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2})/, '下午 3:00–3:20').replace(/\s+/g, ' '),
+    placeA: g(/A組：([^\s　<]+)/, '樂活運動場'),
+    placeB: g(/B組：([^\s　<]+)/, '圖書室'),
+    gradesA: g(/A組・([\d.]+)年級/, '1.3.5'),
+    gradesB: g(/B組・([\d.]+)年級/, '2.4.6')
+  };
+}
+// 抓校務系統網頁；成功就存一份，失敗就拿上次存的
+function getSelRotation() {
+  const p = PropertiesService.getScriptProperties();
+  try {
+    const r = UrlFetchApp.fetch(SEL_ROTATION_URL, { muteHttpExceptions: true });
+    if (r.getResponseCode() === 200) {
+      const text = r.getContentText();
+      const rows = parseSelRotationRows(text);
+      if (rows.length) {
+        const d = { rows: rows, meta: parseSelRotationMeta(text) };
+        p.setProperty(SEL_ROT_CACHE_PROP, JSON.stringify(d));
+        return d;
+      }
+    }
+  } catch (e) { /* 網路不通就用舊的 */ }
+  try { return JSON.parse(p.getProperty(SEL_ROT_CACHE_PROP) || 'null'); } catch (e) { return null; }
+}
+// 整理成一則訊息：今天（或下一次）的輪值，加上下週
+function selRotationText(d, todayKey) {
+  const rows = d.rows || [], meta = d.meta || {};
+  const t = k => { const p = String(k).split('/').map(Number); return p[0] * 10000 + p[1] * 100 + p[2]; };
+  const i = rows.findIndex(r => t(r.key) >= t(todayKey));
+  if (i < 0) return '';
+  const cur = rows[i], next = rows[i + 1];
+  const md = k => k.split('/').slice(1).join('/');
+  const L = ['🔄 週四品格圍圈輪值｜' + (cur.key === todayKey ? '今天 ' : '') + md(cur.key) + '（四）' +
+    (cur.week ? '第' + cur.week + '週' : ''),
+    '主題：' + (cur.theme || '—') + '　⏰ ' + meta.when,
+    '・A組 ' + meta.gradesA + '年級（' + meta.placeA + '）：' + (cur.A || '—'),
+    '・B組 ' + meta.gradesB + '年級（' + meta.placeB + '）：' + (cur.B || '—')];
+  if (next) L.push('', '下週 ' + md(next.key) + '（' + (next.theme || '—') + '）：A組 ' + (next.A || '—') + '、B組 ' + (next.B || '—'));
+  return L.join('\n');
+}
+// 跟著 telegramWatch 每 10 分鐘呼叫；force=true 時不看星期幾、不管推過沒，直接推最近一次（測試用）
+function selRotationWatch(force) {
+  const now = new Date();
+  const todayKey = tpeDateStr(now);
+  const p = PropertiesService.getScriptProperties();
+  if (!force) {
+    if (tpeFormat(now, 'u') !== '4' || tpeHour(now) < SEL_ROT_HOUR) return '';
+    if (p.getProperty(SEL_ROT_SENT_PROP) === todayKey) return '';
+  }
+  const d = getSelRotation();
+  if (!d || !d.rows || !d.rows.length) return force ? '⚠️ 讀不到校務管理系統的圍圈輪值表' : '';
+  if (!force && !d.rows.some(r => r.key === todayKey)) {
+    p.setProperty(SEL_ROT_SENT_PROP, todayKey);   // 今天不用輪值（放假或學期結束），今天不用再查
+    return '';
+  }
+  const text = selRotationText(d, todayKey);
+  if (!text) return force ? '⚠️ 本學期的圍圈輪值已全部結束' : '';
+  telegramSend(text);
+  if (!force) p.setProperty(SEL_ROT_SENT_PROP, todayKey);   // 傳成功才記，失敗 10 分鐘後再試
+  return '✅ 已把圍圈輪值推到 Telegram\n' + text;
+}
+// 部署後在編輯器執行一次：確認抓得到校務系統，並把最近一次的輪值推到 Telegram
+function testSelRotation() {
+  const msg = selRotationWatch(true);
   if (String(msg).indexOf('⚠️') === 0) throw new Error(msg);
   console.log(msg);
   return msg;
@@ -1629,6 +1736,7 @@ function telegramWatchImpl() {
   if (changed) p.setProperty(TG_SENT_PROP, JSON.stringify(sent.slice(-500)));
   try { mathHeroWatch(); } catch (err) { /* 數學英雄的試算表讀不到就跳過，不影響其他通知 */ }
   try { meetingDigestWatch(); } catch (err) { reportError('夕會重點推播', err, 24); }
+  try { selRotationWatch(); } catch (err) { reportError('圍圈輪值推播', err, 24); }
 }
 
 // ── 🧮 數學英雄（math-hero）作答簡報 ───────────────────
