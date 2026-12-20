@@ -51,7 +51,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-12-17-2';
+const BACKEND_VERSION = '2026-12-21';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -2132,6 +2132,30 @@ function reportError(name, err, quietHours) {
 function guard(name, fn) {
   try { return fn(); } catch (err) { reportError(name, err); throw err; }
 }
+// 2026-12-21：連 Telegram／Google 偶爾瞬斷（「無法開啟網址」等）很常見，telegramPoll 每分鐘跑一次，
+// 單次失敗下一分鐘就會重試（getUpdates 的 offset 沒前進，訊息不會掉）。所以網路型錯誤要「連續失敗
+// 滿 maxFails 次」才通知；其他錯誤（金鑰錯、程式錯）照舊立刻通知。成功一次就歸零。
+const NET_ERR_RE = /無法開啟網址|無法擷取|Address unavailable|Could not fetch|DNS|timed? ?out|逾時|ECONN|Service unavailable|temporarily|暫時無法|HTTP 5\d\d/i;
+function isTransientNetError(err) { return NET_ERR_RE.test(String((err && err.message) || err || '')); }
+function guardNet(name, fn, maxFails) {
+  const cache = CacheService.getScriptCache();
+  const key = 'netFails_' + name;
+  try {
+    const r = fn();
+    if (cache.get(key)) cache.remove(key);
+    return r;
+  } catch (err) {
+    if (isTransientNetError(err)) {
+      const n = (Number(cache.get(key)) || 0) + 1;
+      cache.put(key, String(n), 21600);
+      if (n < maxFails) { console.warn(name + ' 網路暫時失敗（第 ' + n + ' 次，連續 ' + maxFails + ' 次才通知）：' + scrubError(err && err.message)); return; }
+      reportError(name + '（連續 ' + n + ' 次連不上）', err);
+      throw err;
+    }
+    reportError(name, err);
+    throw err;
+  }
+}
 function testErrorReport() {
   reportError('測試', new Error('這是一則測試訊息，代表出錯通知正常（可忽略）'), 0);
   console.log('已送出測試通知，請看 Telegram（沒設定 Telegram 就看 Email）');
@@ -2853,10 +2877,10 @@ function reminderWatch() { return guard('reminderWatch', reminderWatchImpl); }
 function eveningDigest() { return guard('eveningDigest', eveningDigestImpl); }
 function weeklyReview() { return guard('weeklyReview', weeklyReviewImpl); }
 function standupWatch() { return guard('standupWatch', standupWatchImpl); }
-function telegramWatch() { return guard('telegramWatch', telegramWatchImpl); }
+function telegramWatch() { return guardNet('telegramWatch', telegramWatchImpl, 3); }
 function healthCheck() { return guard('healthCheck', healthCheckImpl); }
-function telegramPoll() { return guard('telegramPoll', telegramPollImpl); }
-function autoWatch() { return guard('autoWatch', autoWatchImpl); }
+function telegramPoll() { return guardNet('telegramPoll', telegramPollImpl, 15); }
+function autoWatch() { return guardNet('autoWatch', autoWatchImpl, 3); }
 
 // Ybot 寄給自己的通知信（晨報裡有持股摘要），AI 的信件工具不讀。
 // 主旨有 Ybot、而且是自己寄的才算；查不到自己的信箱時，只看主旨。
