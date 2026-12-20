@@ -661,3 +661,30 @@ test('圍圈輪值：校務系統網頁抓不到時用上次存的名單', () =>
   b.run('selRotationWatch()');
   assert.match(selSent(b)[0].body.text, /今天 1\/10（四）第2週/);
 });
+
+test('Telegram 網路瞬斷：telegramPoll 連續 15 次連不上才通知，成功一次就歸零', () => {
+  const b = loadBackend();
+  b.g.Session = { getEffectiveUser: () => ({ getEmail: () => 'me@example.com' }) };   // Telegram 連不上時通知退回 Email
+  const real = b.g.UrlFetchApp.fetch;
+  const down = () => { throw new Error('無法開啟網址：https://api.telegram.org/botFAKE/getUpdates'); };
+  b.g.UrlFetchApp.fetch = down;
+  const poll = () => { try { b.run('telegramPoll')(); } catch (e) { /* 第 15 次才會丟錯 */ } };
+  for (let i = 0; i < 14; i++) poll();
+  assert.strictEqual(b.mail.length, 0, '前 14 次不該通知');
+  b.g.UrlFetchApp.fetch = real; poll();                       // 成功一次：歸零
+  b.g.UrlFetchApp.fetch = down;
+  for (let i = 0; i < 14; i++) poll();
+  assert.strictEqual(b.mail.length, 0, '歸零後重新算');
+  poll();
+  assert.strictEqual(b.mail.length, 1, '連續 15 次才通知');
+  assert.match(b.mail[0].subject, /telegramPoll/);
+  assert.doesNotMatch(JSON.stringify(b.mail), /FAKE/, '通知不帶 token');
+});
+
+test('Telegram 非網路錯誤（例如金鑰錯）照舊立刻通知', () => {
+  const b = loadBackend();
+  b.g.Session = { getEffectiveUser: () => ({ getEmail: () => 'me@example.com' }) };
+  b.g.UrlFetchApp.fetch = () => ({ getResponseCode: () => 401, getContentText: () => JSON.stringify({ ok: false, description: 'Unauthorized' }) });
+  assert.throws(() => b.run('telegramPoll')());
+  assert.strictEqual(b.mail.length, 1);
+});
