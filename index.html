@@ -392,6 +392,17 @@ button:focus-visible,.chip:focus-visible,.tab:focus-visible{outline:2px solid va
 #linksCard .linkChips a.chip{display:flex;align-items:center;gap:6px;justify-content:flex-start;
   padding:11px 12px;border-radius:12px;font-weight:700;font-size:.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 
+#linkSortBtn{margin-left:auto;padding:8px 14px;min-height:36px;border-radius:18px;border:1px solid var(--line);background:var(--card);
+  color:var(--tx2);font:inherit;font-size:.76rem;letter-spacing:0;cursor:pointer;}
+#linkSortBtn.on{background:var(--pri);border-color:var(--pri);color:#fff;}
+#linksCard .linkChips.sorting{grid-template-columns:1fr;}
+.sortRow{display:flex;align-items:center;gap:6px;padding:4px 4px 4px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--tx);}
+.sortRow.drag{border-color:var(--pri);box-shadow:0 4px 14px rgba(109,40,217,.35);}
+.sortRow .nm{flex:1;min-width:0;font-weight:700;font-size:.84rem;overflow-wrap:anywhere;}
+.sortRow button{width:42px;height:42px;flex-shrink:0;border:0;background:none;color:var(--tx2);font-size:1rem;cursor:pointer;}
+.sortRow:first-child .up,.sortRow:last-child .down{opacity:.25;}
+.sortRow .grip{font-size:1.3rem;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;}
+
 /* Chat */
 #chatBox{display:flex;flex-direction:column;gap:10px;max-height:56vh;overflow-y:auto;padding:4px 2px;
   scrollbar-width:thin;scrollbar-color:var(--line) transparent;}
@@ -783,7 +794,8 @@ a.ovMailItem:hover{text-decoration:underline;}
     </div>
     <div class="card" id="overviewCard" style="display:none;"></div>
     <div class="card" id="linksCard" style="display:none;">
-      <div class="section-title">🔗 快速連結</div>
+      <div class="section-title">🔗 快速連結<button type="button" id="linkSortBtn" onclick="toggleLinkSort()">↕ 調整順序</button></div>
+      <div class="hint" id="linkSortHint" style="display:none;margin-bottom:10px;">按住右邊的 ☰ 上下拖，或按 ▲▼ 移一格。排好按「✓ 完成」。</div>
       <div class="linkChips" id="linkChips"></div>
     </div>
   </div>
@@ -2043,8 +2055,11 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2026-12-21';
+const APP_VERSION='2027-01-01';
 const CHANGELOG=[
+  {v:'2027-01-01',d:'1/1',items:[
+    '首頁「🔗 快速連結」可以自己排順序了：按右上角「↕ 調整順序」，按住 ☰ 上下拖，或按 ▲▼ 一次移一格，排好按「✓ 完成」。順序存在這支手機的這個瀏覽器裡，不用更新後台。'
+  ]},
   {v:'2026-12-21',d:'12/21',items:[
     'Telegram 不會再因為網路瞬間斷一下就跳「⚠️ Ybot 後台異常：telegramPoll 無法開啟網址」了：連續連不上才會通知（telegramPoll 約 15 分鐘、其他 Telegram 排程約 30～45 分鐘），不是網路問題的錯誤還是會馬上通知。要更新 Ybot 後台：設定頁會出現「後台不是最新版」，按「📋 複製最新後台程式」貼進 Apps Script 後重新部署。'
   ]},
@@ -2754,10 +2769,11 @@ async function testConnection(){
     checkBackendLock();
   }catch(e){el.className='statusLine bad';el.textContent='❌ '+gasErrText(e);}
 }
-function renderLinks(){
+function renderLinks(){renderLinkRows();renderLinkChips();}
+function renderLinkRows(){
   const box=document.getElementById('linkList');
   if(!box)return;
-  if(!state.links.length){box.innerHTML='<div class="empty">還沒有串聯的 App</div>';renderLinkChips();return;}
+  if(!state.links.length){box.innerHTML='<div class="empty">還沒有串聯的 App</div>';return;}
   box.innerHTML=state.links.map((l,i)=>`
     <div class="linkRow">
       <button class="rmBtn" onclick="removeLinkRow(${i})">✕ 移除</button>
@@ -2765,7 +2781,6 @@ function renderLinks(){
       <div class="row2"><input class="fi" placeholder="網頁網址 https://…" value="${esc(l.url)}" onchange="state.links[${i}].url=this.value"></div>
       <div class="row2"><input class="fi" placeholder="後台 API 網址（選填）" value="${esc(l.apiUrl)}" onchange="state.links[${i}].apiUrl=this.value"></div>
     </div>`).join('');
-  renderLinkChips();
 }
 function addLinkRow(){state.links.push({id:'app'+Date.now(),name:'',url:'',apiUrl:''});renderLinks();}
 function removeLinkRow(i){state.links.splice(i,1);renderLinks();}
@@ -2774,10 +2789,83 @@ function renderLinkChips(){
   const card=document.getElementById('linksCard');
   if(!box)return;
   const items=state.links.filter(l=>l.name&&l.url);
+  if(items.length<2)_linkSort=false;
+  const btn=document.getElementById('linkSortBtn');
+  btn.style.display=items.length<2?'none':'';
+  btn.textContent=_linkSort?'✓ 完成':'↕ 調整順序';
+  btn.classList.toggle('on',_linkSort);
+  document.getElementById('linkSortHint').style.display=_linkSort?'':'none';
+  box.classList.toggle('sorting',_linkSort);
+  if(card)card.style.display='';
+  if(_linkSort){renderLinkSort(box,items);return;}
   box.innerHTML=items.length
     ? items.map(l=>`<a class="chip" href="${esc(safeUrl(l.url))}" target="_blank" rel="noopener">🔗 ${esc(l.name)}</a>`).join('')
     : `<div class="ovItem ovEmpty">還沒有常用連結，可在「設定 → 我的其他 App」新增</div>`;
-  if(card)card.style.display='';
+}
+// ── 快速連結調整順序 ──
+// 每移動一次就存檔，沒按「完成」就離開也不會白排。
+let _linkSort=false;
+function toggleLinkSort(){_linkSort=!_linkSort;renderLinkChips();}
+function renderLinkSort(box,items){
+  box.innerHTML=items.map(l=>`<div class="sortRow"><span class="nm">${esc(l.name)}</span>
+    <button type="button" class="up" aria-label="${esc(l.name)} 往上移">▲</button>
+    <button type="button" class="down" aria-label="${esc(l.name)} 往下移">▼</button>
+    <button type="button" class="grip" tabindex="-1" aria-hidden="true">☰</button></div>`).join('');
+  [...box.children].forEach((row,i)=>{
+    row._link=items[i];
+    row.querySelector('.up').onclick=()=>{if(moveLinkRow(row,-1))commitLinkSort(box);};
+    row.querySelector('.down').onclick=()=>{if(moveLinkRow(row,1))commitLinkSort(box);};
+    row.querySelector('.grip').onpointerdown=e=>startLinkDrag(e,box,row);
+  });
+}
+// 搬的是「隔壁那一列」，不是手指按住的這一列：按住的元素一離開 DOM，手機會中斷拖曳。
+function moveLinkRow(row,dir){
+  const other=dir<0?row.previousElementSibling:row.nextElementSibling;
+  if(!other)return false;
+  if(dir<0)row.after(other);else row.before(other);
+  return true;
+}
+function commitLinkSort(box){
+  const order=[...box.children].map(r=>r._link),shown=new Set(order);
+  let n=0;
+  // 還沒填名稱或網址的連結不會顯示，留在原本的位置
+  state.links=state.links.map(l=>shown.has(l)?order[n++]:l);
+  save();renderLinkRows(); // 設定頁的欄位是用位置對應的，要跟著重畫
+}
+function startLinkDrag(e,box,row){
+  if(e.button||box._dragging)return;
+  e.preventDefault();
+  box._dragging=true;row.classList.add('drag');
+  const id=e.pointerId;let y=e.clientY,raf=0;
+  const place=()=>{
+    for(;;){
+      const p=row.previousElementSibling,n=row.nextElementSibling;
+      const mid=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2;};
+      if(p&&y<mid(p))moveLinkRow(row,-1);
+      else if(n&&y>mid(n))moveLinkRow(row,1);
+      else break;
+    }
+  };
+  // 清單比螢幕長：拖到上下邊緣時自動捲動
+  const tick=()=>{
+    const edge=90,d=y<edge?-8:y>innerHeight-edge?8:0;
+    if(d){window.scrollBy(0,d);place();}
+    raf=requestAnimationFrame(tick);
+  };
+  const move=ev=>{if(ev.pointerId===id){y=ev.clientY;place();}};
+  const end=ev=>{
+    if(ev.pointerId!==id)return;
+    cancelAnimationFrame(raf);
+    document.removeEventListener('pointermove',move);
+    document.removeEventListener('pointerup',end);
+    document.removeEventListener('pointercancel',end);
+    box._dragging=false;row.classList.remove('drag');
+    commitLinkSort(box);
+  };
+  document.addEventListener('pointermove',move);
+  document.addEventListener('pointerup',end);
+  document.addEventListener('pointercancel',end);
+  raf=requestAnimationFrame(tick);
 }
 function saveLinksAll(){
   save();renderLinkChips();
