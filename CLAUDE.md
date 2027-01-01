@@ -81,6 +81,17 @@
   開著的視窗會自動換成新版。沒更新的話，使用者會從右邊複製到舊版。
 - 叫使用者更新後台時，給這個連結＋版本號＋行數，三個一起講。
 
+## 一鍵更新後台（2027-01-01 起，要先設定金鑰才能用）
+
+- GitHub Actions「更新 Ybot 後台」（`deploy-backend.yml` → `tools/deploy-backend.js`）：使用者自己按「Run workflow」，
+  就把 main 的 `ybot-backend.gs` 寫進 Apps Script 並更新原本的部署，網址不變。Claude 不要代按。
+- 金鑰 `GAS_KEY`、`GAS_SCRIPT_ID` 只存在 GitHub Secrets，由使用者自己貼；`tools/make-key.sh` 在 Cloud Shell 產生金鑰。
+  這把金鑰能改使用者**所有** Apps Script 專案，所以：不要加 push／PR／排程觸發，不要在別的 workflow 用它，
+  執行紀錄是公開的，不要印出 ID、網址或 Google 的回應。
+- Apps Script 上的程式如果跟 GitHub 每一版都不同就會停下來（使用者可能在那裡直接改過）；先把修改收回 repo，不要叫他直接勾「蓋掉」。
+- 新程式用到新的 Google 權限時，仍要使用者到 Apps Script 手動執行一次函式授權。
+- 第一次成功之前，照舊用下面的複製頁更新。
+
 ## 教使用者操作時要講清楚（2026-11-25 使用者明確交代：「下次說清楚，別造成誤解」）
 
 - 要使用者更新後台時，**明確指定唯一的來源**：Ybot 設定頁的「📋 複製最新後台程式」，或在瀏覽器網址列開
