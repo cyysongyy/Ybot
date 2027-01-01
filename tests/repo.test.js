@@ -63,3 +63,11 @@ test('安全邊界：後台不寄別人的信、不刪信、不刪行事曆', ()
   assert.doesNotMatch(backend, /GmailApp\.sendEmail|\.moveToTrash|\.moveThreadToTrash|\.moveThreadsToTrash|\.deleteEvent|\.deleteEventSeries/);
   assert.doesNotMatch(backend, /\.(reply|replyAll|forward)\(/);
 });
+
+test('前端和後台用同一組備援 AI 模型，而且不是已停用的', () => {
+  for (const name of ['NV_DEFAULT_MODEL', 'OPENAI_MODEL']) {
+    const re = new RegExp('const ' + name + " ?= ?'([^']+)'");
+    assert.strictEqual(pick(app, re, name), pick(backend, re, name));
+  }
+  assert.doesNotMatch(app + backend, /model:? ?[=:]? ?'gpt-4o|llama-3\.1-nemotron-70b/);
+});
