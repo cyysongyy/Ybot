@@ -1,0 +1,31 @@
+name: 更新 Ybot 後台
+# 只能由使用者手動按。不要加 push、pull_request 或排程觸發：這裡用得到能改 Apps Script 的金鑰。
+on:
+  workflow_dispatch:
+    inputs:
+      overwrite:
+        description: 蓋掉直接在 Apps Script 改過的內容（平常不要勾）
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency: deploy-backend
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node --test tests/*.test.js
+      - run: node tools/deploy-backend.js
+        env:
+          GAS_KEY: ${{ secrets.GAS_KEY }}
+          GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
+          OVERWRITE: ${{ inputs.overwrite }}
