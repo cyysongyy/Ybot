@@ -2055,8 +2055,12 @@ function showTokenStatus(kind,text){
 // 很多更新是後台或 Telegram 上的功能，首頁長得一模一樣，使用者會覺得「什麼都沒變」。
 // 所以每次改版都在這裡寫一筆（最新的放最上面），App 更新後首頁會自己跳出一張卡片
 // 說這次多了什麼、去哪裡用；按「知道了」就收起來，☰ →「🆕 更新紀錄」可以再打開。
-const APP_VERSION='2027-01-01';
+const APP_VERSION='2027-01-01-2';
 const CHANGELOG=[
+  {v:'2027-01-01-2',d:'1/1',items:[
+    '備援 AI 換成新的：NVIDIA 原本那個已經停用，OpenAI 原本那個 1/14 會停用，兩個都換好了，金鑰不用重貼。',
+    '跟 Ybot 對話時，Gemini 忙線或沒回答，會自動改用 OpenAI（要有填 OpenAI 金鑰），比較不會問了沒回應。這項要更新 Ybot 後台：設定頁按「📋 複製最新後台程式」貼進 Apps Script 後重新部署。'
+  ]},
   {v:'2027-01-01',d:'1/1',items:[
     '首頁「🔗 快速連結」可以自己排順序了：按右上角「↕ 調整順序」，按住 ☰ 上下拖，或按 ▲▼ 一次移一格，排好按「✓ 完成」。順序存在這支手機的這個瀏覽器裡，不用更新後台。'
   ]},
@@ -5011,7 +5015,10 @@ function hourOptionsHtml(selected){
 // ── AI 呼叫（Gemini / OpenAI / NVIDIA，自動備援）──
 const NV_ENDPOINT='https://integrate.api.nvidia.com/v1/chat/completions';
 // NVIDIA 模型目錄常會輪替／棄用，若又失效請至 build.nvidia.com/models 換一個目前可用的模型 id
-const NV_DEFAULT_MODEL='nvidia/llama-3.1-nemotron-70b-instruct';
+const NV_DEFAULT_MODEL='nvidia/nemotron-3.5-super-vl-120b-a12b';
+// gpt-4o-mini 於 2027-01-14 停用，官方指定的替代是 gpt-6-luna（後台 OPENAI_MODEL 要一致）。
+// reasoning_effort 一定要是 'none'，不然不收 temperature，思考也會吃掉回答的長度。
+const OPENAI_MODEL='gpt-6-luna';
 function aiOrder(){
   const p=state.ai.provider;
   const all=['gemini','openai','nvidia'].filter(id=>state.ai[id]);
@@ -5021,7 +5028,7 @@ function aiOrder(){
 // 預設輸出上限。gemini-flash-latest 是會「先想再答」的模型，思考用掉的 token
 // 跟回答共用同一個 maxOutputTokens——1024 太小的話，思考吃掉大半，答案就會在
 // 句子中間被硬切斷。給寬一點，反正沒用到不會計費。
-const AI_MAX_TOKENS=2048;
+const AI_MAX_TOKENS=4096;
 async function callAI(prompt,image,opts){
   const order=aiOrder();
   if(!order.length)throw new Error('請先在「設定」填入至少一組 AI API Key');
@@ -5080,14 +5087,14 @@ async function callProvider(id,prompt,image,opts){
   }
   const isNv=id==='nvidia';
   const key=isNv?state.ai.nvidia:state.ai.openai;
-  const model=isNv?NV_DEFAULT_MODEL:'gpt-4o-mini';
+  const model=isNv?NV_DEFAULT_MODEL:OPENAI_MODEL;
   const endpoint=isNv?NV_ENDPOINT:'https://api.openai.com/v1/chat/completions';
-  // NVIDIA 預設模型是純文字模型，附圖問答建議優先用 Gemini／OpenAI（gpt-4o-mini 支援看圖）
+  // 三家現在的預設模型都看得懂圖片。
   const content=image
     ?[{type:'text',text:prompt},{type:'image_url',image_url:{url:`data:${image.mime||'image/jpeg'};base64,${image.b64}`}}]
     :prompt;
   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
-    body:JSON.stringify({model,messages:[{role:'user',content}],temperature:temp,max_tokens:maxTokens})});
+    body:JSON.stringify({model,messages:[{role:'user',content}],temperature:temp,reasoning_effort:'none',[isNv?'max_tokens':'max_completion_tokens']:maxTokens})});
   const d=await r.json();if(!r.ok)throw new Error(d.error?.message||d.detail||`${id} ${r.status}`);
   return d.choices?.[0]?.message?.content||'';
 }

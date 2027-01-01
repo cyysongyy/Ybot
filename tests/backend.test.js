@@ -688,3 +688,56 @@ test('Telegram 非網路錯誤（例如金鑰錯）照舊立刻通知', () => {
   assert.throws(() => b.run('telegramPoll')());
   assert.strictEqual(b.mail.length, 1);
 });
+
+// ── AI 備援 ──
+// 換掉 AI 的網路層：gemini／openai 各給一個函式，回傳 {code, body}。
+function stubAi(b, gemini, openai) {
+  const real = b.g.UrlFetchApp.fetch;
+  const sent = [];
+  const res = r => ({ getResponseCode: () => r.code, getContentText: () => JSON.stringify(r.body) });
+  b.g.UrlFetchApp.fetch = (url, o) => {
+    const who = url.includes('generativelanguage') ? 'gemini' : url.includes('api.openai.com') ? 'openai' : '';
+    if (!who) return real(url, o);
+    const body = JSON.parse(o.payload);
+    sent.push({ who, body });
+    return res((who === 'gemini' ? gemini : openai)(sent.filter(s => s.who === who).length));
+  };
+  return sent;
+}
+const gem = parts => ({ code: 200, body: { candidates: [{ content: { parts } }] } });
+const oai = text => ({ code: 200, body: { choices: [{ message: { role: 'assistant', content: text } }] } });
+const busy = { code: 503, body: { error: { message: 'high demand' } } };
+
+test('AI 備援：Gemini 忙線或空白回答時改用 OpenAI，參數是新模型收的格式', () => {
+  for (const bad of [busy, { code: 200, body: { candidates: [{ finishReason: 'MAX_TOKENS', content: {} }] } }]) {
+    const b = loadBackend();
+    b.props.AI_KEY_OPENAI = 'fake';
+    const sent = stubAi(b, () => bad, () => oai('備援回答'));
+    const r = b.post({ action: 'agent', question: 'test', history: [] });
+    assert.strictEqual(r.text, '備援回答');
+    const q = sent.find(s => s.who === 'openai').body;
+    assert.notStrictEqual(q.model, 'gpt-4o-mini');
+    assert.strictEqual(q.reasoning_effort, 'none');
+    assert.ok(q.max_completion_tokens && !('max_tokens' in q) && q.tools.length);
+  }
+});
+
+test('AI 備援：已經用過工具就不換家，只重問一次，待辦不會加兩次', () => {
+  const b = loadBackend();
+  b.props.AI_KEY_OPENAI = 'fake';
+  const add = gem([{ functionCall: { name: 'add_note', args: { type: 'todo', content: '虛構待辦' } } }]);
+  const sent = stubAi(b, n => n === 1 ? add : n === 2 ? busy : gem([{ text: '好了' }]), () => oai('不該用到'));
+  const r = b.post({ action: 'agent', question: 'test', history: [] });
+  assert.strictEqual(r.text, '好了');
+  assert.ok(!sent.some(s => s.who === 'openai'));
+  assert.strictEqual(b.rows(b.run('NOTE_SHEET')).length, 1);
+});
+
+test('AI 備援：兩家都失敗時老實說，不會一直重試', () => {
+  const b = loadBackend();
+  b.props.AI_KEY_OPENAI = 'fake';
+  const sent = stubAi(b, () => busy, () => busy);
+  const r = b.post({ action: 'agent', question: 'test', history: [] });
+  assert.ok(!r.ok || /失敗/.test(r.text + r.warning));
+  assert.strictEqual(sent.length, 2);
+});

@@ -51,7 +51,7 @@
 // ── 試算表設定 ──────────────────────────────────
 // 後台版本：每次改這個檔案就把日期往後改。前端設定頁會拿它跟 GitHub 上的最新版比，
 // 不一樣就提醒「後台還沒更新」——不然貼新程式這一步漏了，手機上完全看不出來。
-const BACKEND_VERSION = '2026-12-21';
+const BACKEND_VERSION = '2027-01-01';
 const SS = SpreadsheetApp.getActiveSpreadsheet();
 const NOTE_SHEET = '待辦與筆記';
 const KV_SHEET = '個人設定';
@@ -159,7 +159,16 @@ function aiOrder(cfg) {
 // NVIDIA 模型目錄常會輪替／棄用，若又失效請至 build.nvidia.com/models 換一個目前可用的模型 id
 // （跟前端 index.html 的 NV_DEFAULT_MODEL 保持同一個，方便一起更新）
 const NV_ENDPOINT = 'https://integrate.api.nvidia.com/v1/chat/completions';
-const NV_DEFAULT_MODEL = 'nvidia/llama-3.1-nemotron-70b-instruct';
+const NV_DEFAULT_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+// gpt-4o-mini 於 2027-01-14 停用，官方指定的替代是 gpt-6-luna（前端 OPENAI_MODEL 要一致）。
+// reasoning_effort 一定要是 'none'：不然 Chat Completions 不收工具呼叫，也不收 temperature。
+const OPENAI_MODEL = 'gpt-6-luna';
+// 會「先想再答」的模型，思考和回答共用同一個上限；太小會拿到空白回答。
+const AI_MIN_TOKENS = 4096;
+function geminiText(d) {
+  const c = d.candidates && d.candidates[0];
+  return ((c && c.content && c.content.parts) || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+}
 
 // 依序嘗試設定好的 provider，第一個成功回傳文字的就用它；全部失敗則回傳空字串
 // （呼叫端本來就會把空字串當「沒有 AI 摘要」處理，不影響其他功能正常運作）
@@ -179,20 +188,21 @@ function callAiProvider(provider, key, prompt, maxTokens) {
     const url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=' + key;
     const res = UrlFetchApp.fetch(url, {
       method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-      payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.6, maxOutputTokens: maxTokens || 1024 } })
+      payload: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.6, maxOutputTokens: Math.max(maxTokens || 0, AI_MIN_TOKENS) } })
     });
     const d = JSON.parse(res.getContentText());
     if (res.getResponseCode() !== 200) throw new Error((d.error && d.error.message) || ('Gemini ' + res.getResponseCode()));
-    return (d.candidates && d.candidates[0] && d.candidates[0].content.parts[0].text) || '';
+    return geminiText(d);
   }
   // OpenAI／NVIDIA 都是 OpenAI 相容的 chat/completions 介面
   const isNv = provider === 'nvidia';
   const endpoint = isNv ? NV_ENDPOINT : 'https://api.openai.com/v1/chat/completions';
-  const model = isNv ? NV_DEFAULT_MODEL : 'gpt-4o-mini';
+  const payload = { model: isNv ? NV_DEFAULT_MODEL : OPENAI_MODEL, messages: [{ role: 'user', content: prompt }], temperature: 0.6, reasoning_effort: 'none' };
+  payload[isNv ? 'max_tokens' : 'max_completion_tokens'] = Math.max(maxTokens || 0, AI_MIN_TOKENS);
   const res = UrlFetchApp.fetch(endpoint, {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + key },
-    payload: JSON.stringify({ model: model, messages: [{ role: 'user', content: prompt }], temperature: 0.6, max_tokens: maxTokens || 1024 })
+    payload: JSON.stringify(payload)
   });
   const d = JSON.parse(res.getContentText());
   if (res.getResponseCode() !== 200) throw new Error((d.error && d.error.message) || d.detail || (provider + ' ' + res.getResponseCode()));
@@ -3566,7 +3576,7 @@ function runAgent(question, history, opts) {
   const cfg = getAiConfig();
   const order = aiOrder(cfg).filter(p => p === 'gemini' || p === 'openai');   // 工具呼叫只有這兩家支援
   if (!order.length) return { text: '', error: '後台沒有可用的 AI（Gemini 或 OpenAI）金鑰，請在 Apps Script 執行 setAiConfig。' };
-  const provider = order[0];
+  let provider = order[0];
   const started = Date.now();
   const steps = [];
   const sys = agentSystemPrompt(opts.channel || 'app') + leadershipInject(question);
@@ -3581,13 +3591,31 @@ function runAgent(question, history, opts) {
     return out;
   };
   let outcome = 'ok';
-  const ctx = provider === 'gemini' ? agentGeminiStart(sys, hist, question) : agentOpenaiStart(sys, hist, question);
+  const begin = p => p === 'gemini' ? agentGeminiStart(sys, hist, question) : agentOpenaiStart(sys, hist, question);
+  const ask = () => {
+    const t = provider === 'gemini' ? agentGeminiTurn(ctx, cfg.gemini) : agentOpenaiTurn(ctx, cfg.openai);
+    if (!t.calls.length && !String(t.text || '').trim()) throw new Error('AI 沒有回覆內容');
+    return t;
+  };
+  let ctx = begin(provider);
   let lastErr = '';
   for (let step = 0; step <= AGENT_MAX_STEPS; step++) {
     if (Date.now() - started > AGENT_TIME_BUDGET_MS) { lastErr = '這題花太久了，先停在這裡'; outcome = 'timeout'; break; }
     let turn;
-    try { turn = provider === 'gemini' ? agentGeminiTurn(ctx, cfg.gemini) : agentOpenaiTurn(ctx, cfg.openai); }
-    catch (e) { lastErr = 'AI 呼叫失敗：' + (e && e.message || e); outcome = 'ai_error'; break; }
+    try { turn = ask(); }
+    catch (e) {
+      // 還沒動用任何工具才換另一家從頭來；做到一半就換，可能把同一筆待辦或行程加兩次。
+      // 已經用過工具時，同一家原地再問一次（只是重送同一輪對話，不會重做工具）。
+      const backup = steps.length ? null : order[1];
+      const firstErr = scrubError(e && e.message || e);
+      try {
+        if (backup) { provider = backup; ctx = begin(provider); }
+        turn = ask();
+      } catch (e2) {
+        lastErr = 'AI 呼叫失敗：' + firstErr + (backup ? '；備援也失敗：' + scrubError(e2 && e2.message || e2) : '');
+        outcome = 'ai_error'; break;
+      }
+    }
     if (!turn.calls.length) return finish(String(turn.text || '').trim(), '', outcome);
     if (step === AGENT_MAX_STEPS) { lastErr = '步驟太多，先停在這裡'; outcome = 'max_steps'; break; }
     const results = turn.calls.map(c => {
@@ -3655,14 +3683,14 @@ function agentGeminiTurn(ctx, key) {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     payload: JSON.stringify({
       system_instruction: { parts: [{ text: ctx.sys }] }, contents: ctx.contents, tools: ctx.tools,
-      generationConfig: { temperature: 0.4, maxOutputTokens: 2048 }
+      generationConfig: { temperature: 0.4, maxOutputTokens: AI_MIN_TOKENS }
     })
   });
   const d = JSON.parse(res.getContentText());
   if (res.getResponseCode() !== 200) throw new Error((d.error && d.error.message) || ('Gemini ' + res.getResponseCode()));
   const parts = (d.candidates && d.candidates[0] && d.candidates[0].content && d.candidates[0].content.parts) || [];
   const calls = parts.filter(p => p.functionCall).map(p => ({ name: p.functionCall.name, args: p.functionCall.args || {} }));
-  const text = parts.filter(p => p.text).map(p => p.text).join('');
+  const text = geminiText(d);
   return { parts: parts, calls: calls, text: text };
 }
 function agentGeminiFeed(ctx, turn, results) {
@@ -3680,7 +3708,7 @@ function agentOpenaiStart(sys, hist, question) {
 function agentOpenaiTurn(ctx, key) {
   const res = UrlFetchApp.fetch('https://api.openai.com/v1/chat/completions', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + key },
-    payload: JSON.stringify({ model: 'gpt-4o-mini', messages: ctx.messages, tools: ctx.tools, temperature: 0.4, max_tokens: 2048 })
+    payload: JSON.stringify({ model: OPENAI_MODEL, messages: ctx.messages, tools: ctx.tools, temperature: 0.4, reasoning_effort: 'none', max_completion_tokens: AI_MIN_TOKENS })
   });
   const d = JSON.parse(res.getContentText());
   if (res.getResponseCode() !== 200) throw new Error((d.error && d.error.message) || ('OpenAI ' + res.getResponseCode()));

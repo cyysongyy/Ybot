@@ -302,6 +302,18 @@ def main():
         assert ids() == ['c', 'blank', 'b', 'a'], '重新整理後順序要還在'
         print('pass 快速連結調整順序')
 
+        # 備援 AI：送出去的格式要是新模型收的（攔下 fetch，不連網路）
+        sent = page.evaluate("""async () => {
+            const real = window.fetch, out = [];
+            window.fetch = async (u, o) => { out.push(JSON.parse(o.body)); return new Response(JSON.stringify({ choices: [{ message: { content: '好' } }] })); };
+            state.ai.openai = state.ai.nvidia = 'fake';
+            try { for (const id of ['openai', 'nvidia']) await callProvider(id, '虛構問題'); } finally { window.fetch = real; }
+            return out;
+        }""")
+        assert all(b['reasoning_effort'] == 'none' for b in sent), sent
+        assert sent[0]['max_completion_tokens'] and 'max_tokens' not in sent[0] and sent[1]['max_tokens'], sent
+        print('pass 備援 AI 的請求格式')
+
         assert not errors, errors
         print('app tests passed')
         browser.close()
