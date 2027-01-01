@@ -269,6 +269,39 @@ def main():
         assert r == {'asked': ['calendar'], 'title': '虛構臨時行程'}, r
         print('pass 行事曆輕量更新')
 
+        # 快速連結調整順序：▲▼、拖曳、重新整理後還在；沒填完的連結留在原位
+        page.evaluate("""() => {
+            const mk = (id, name) => ({ id, name, url: name ? 'https://example.com/' + id : '', apiUrl: '' });
+            const extra = defaults().links;
+            state.links = [mk('a', '甲'), mk('blank', ''), mk('b', '<b>乙</b>'), mk('c', '丙'), ...extra];
+            save(); switchTab('chat'); renderLinks();
+        }""")
+        ids = lambda: page.evaluate('state.links.slice(0, 4).map(l => l.id)')
+        page.click('#linkSortBtn')
+        rows = page.locator('.sortRow')
+        assert page.locator('#linkChips b').count() == 0, '連結名稱不能被當成 HTML'
+        rows.nth(1).locator('.up').click()
+        assert ids() == ['b', 'blank', 'a', 'c'], ids()
+        rows.nth(0).locator('.up').click()
+        assert ids() == ['b', 'blank', 'a', 'c'], '第一個再往上不該變'
+        assert page.locator('#linkList .linkRow input').nth(0).input_value() == '<b>乙</b>', '設定頁要跟著換位置'
+        rows.nth(2).locator('.grip').scroll_into_view_if_needed()
+        src, dst = rows.nth(2).locator('.grip').bounding_box(), rows.nth(0).bounding_box()
+        page.mouse.move(src['x'] + 20, src['y'] + 20)
+        page.mouse.down()
+        page.mouse.move(src['x'] + 20, dst['y'] + 5, steps=8)
+        page.mouse.up()
+        assert ids() == ['c', 'blank', 'b', 'a'], ids()
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), '手機畫面不能左右捲'
+        if os.environ.get('SHOT_LINKS'):
+            page.screenshot(path=os.environ['SHOT_LINKS'])
+        page.click('#linkSortBtn')
+        assert rows.count() == 0 and page.locator('#linkChips a.chip').first.inner_text() == '🔗 丙'
+        page.reload()
+        page.wait_for_timeout(800)
+        assert ids() == ['c', 'blank', 'b', 'a'], '重新整理後順序要還在'
+        print('pass 快速連結調整順序')
+
         assert not errors, errors
         print('app tests passed')
         browser.close()
